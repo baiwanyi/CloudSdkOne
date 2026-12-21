@@ -79,6 +79,28 @@ describe('分页默认值', () => {
     it('limit 缺省回退官方默认 100', () => {
         expect(sanitizeLimit(undefined)).toBe(100)
     })
+
+    it('limit 上限钳制到 1000 并取整', () => {
+        expect(sanitizeLimit(5000)).toBe(1000)
+        expect(sanitizeLimit(20.9)).toBe(20)
+    })
+
+    it('limit 非有限值回退默认值', () => {
+        expect(sanitizeLimit(Number.POSITIVE_INFINITY)).toBe(100)
+        expect(sanitizeLimit(Number.NaN)).toBe(100)
+    })
+
+    it('limit 非正值抛错，避免全量导出', () => {
+        for (const value of [0, -1]) {
+            try {
+                sanitizeLimit(value)
+                throw new Error('应当抛出')
+            } catch (error) {
+                expect(CloudBaseSdkError.is(error)).toBe(true)
+                if (CloudBaseSdkError.is(error)) expect(error.code).toBe('DB_INVALID_LIMIT')
+            }
+        }
+    })
 })
 
 describe('查询结果归一', () => {
@@ -182,5 +204,62 @@ describe('数据库实例配置', () => {
 
         new DatabaseService(app).raw
         expect(databaseMock).toHaveBeenLastCalledWith()
+    })
+})
+
+describe('事务入口', () => {
+    function createTransactionStub() {
+        const calls: CallRecord[] = []
+        const docChain = new Proxy({}, {
+            get: (_target, method: string) => (...args: unknown[]) => {
+                calls.push({ method, args })
+                return Promise.resolve({ updated: 1 })
+            },
+        })
+        const transaction = {
+            collection: () => ({ doc: () => docChain }),
+        }
+        const runTransaction = vi.fn(async (callback: (tx: unknown) => Promise<unknown>, times?: number) => {
+            calls.push({ method: 'runTransaction', args: [times] })
+            return callback(transaction)
+        })
+        const app = { raw: { database: () => ({ runTransaction }) } }
+        return { service: new DatabaseService(app as never), calls, runTransaction }
+    }
+
+    it('times 作为位置参数透传给官方 runTransaction', async () => {
+        const { service, runTransaction } = createTransactionStub()
+        await service.runTransaction(async () => 'ok', 5)
+        expect(runTransaction).toHaveBeenCalledTimes(1)
+        expect(runTransaction.mock.calls[0]?.[1]).toBe(5)
+    })
+
+    it('times 缺省时回退默认值 3', async () => {
+        const { service, runTransaction } = createTransactionStub()
+        await service.runTransaction(async () => 'ok')
+        expect(runTransaction.mock.calls[0]?.[1]).toBe(3)
+    })
+
+    it('拒绝非整数与负数 times', async () => {
+        const { service } = createTransactionStub()
+        for (const times of [1.5, -1, Number.NaN]) {
+            try {
+                await service.runTransaction(async () => 'ok', times)
+                throw new Error('应当抛出')
+            } catch (error) {
+                expect(CloudBaseSdkError.is(error)).toBe(true)
+            }
+        }
+    })
+
+    it('事务内 doc().create() 透传底层 create 且不重试', async () => {
+        const { service, calls } = createTransactionStub()
+        const result = await service.runTransaction(async (tx) => (
+            tx.collection('orders').doc('order-123').create({ amount: 100 })
+        ))
+        expect(result).toEqual({ updated: 1 })
+        const createCall = calls.find((call) => call.method === 'create')
+        expect(createCall).toBeDefined()
+        expect(createCall?.args[0]).toEqual({ amount: 100 })
     })
 })

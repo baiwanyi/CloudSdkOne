@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { validatePresignExpiry, validateUploadPolicy } from '../adapters/storage'
 import { CloudBaseSdkError } from '../core'
-import type { UploadOptions } from '../types'
+import type { UploadPolicyOptions } from '../types'
 
 vi.mock('@cloudbase/js-sdk', () => ({
     default: {
@@ -29,7 +29,7 @@ function expectErrorCode(fn: () => void, code: string): void {
 }
 
 const config = { allowedMimeTypes: ['image/png'], allowedExtensions: ['.png'], maxFileSize: 1024 }
-const baseOptions: UploadOptions = {
+const baseOptions: UploadPolicyOptions = {
     cloudPath: 'images/a.png',
     fileBody: new Uint8Array([1, 2, 3]),
     mimeType: 'image/png',

@@ -43,7 +43,7 @@ const app = CloudBaseApp.getInstance({
 | `app.sendTemplateNotification(params, opts?)` | `ITemplateNotifyReq`, `{ timeout?: number }?` | `Promise<ISendTemplateNotificationResult>`（`{ result?, requestId? }`） | 发送模板消息通知（Node 端），透传官方结果 |
 | `app.parseContext(context)` | `context: Record<string, unknown>` | `ParseContextResult` | 解析云函数上下文（V4 字段：`memory_limit_in_mb`/`time_limit_in_ms`/`request_id`/`environ`/`function_version`/`function_name`/`namespace`）；`environment` 为对象时先序列化再交官方，官方抛错/返回非法值/未初始化均返回 `{}` |
 | `app.getConfig()` | 无 | `Omit<CloudBaseConfig, 'secretId' \| 'secretKey' \| 'sessionToken' \| 'credentials' \| 'accessKey' \| 'context'>` | 取脱敏配置快照；`auth` 为浅拷贝，修改不影响内部状态 |
-| `app.destroy()` | 无 | `Promise<void>` | 登出并移出缓存；登出失败不影响销毁 |
+| `app.destroy()` | 无 | `Promise<void>` | 登出、移除全部实时频道并移出缓存；清理失败不影响销毁 |
 | `app.raw` | — | `SdkApp` | 底层 app 实例，未初始化时抛错 |
 
 ### `CloudBaseConfig`
@@ -110,7 +110,7 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 | `db.geoNear(options)` | `options: GeoNearOptions` | `unknown` | 生成地理位置近邻查询 |
 | `db.geoWithin(options)` | `options: GeoWithinOptions` | `unknown` | 生成地理位置范围查询 |
 | `db.geoIntersects(options)` | `options: GeoIntersectsOptions` | `unknown` | 生成地理位置相交查询 |
-| `db.runTransaction(handler, options?)` | `handler: (tx: TransactionScope) => Promise<T>`, `options?: { times?: number }` | `Promise<T>` | 事务执行；默认重试 3 次；`times` 必须为非负整数 |
+| `db.runTransaction(handler, times?)` | `handler: (tx: TransactionScope) => Promise<T>`, `times?: number`（位置参数，对齐官方文档） | `Promise<T>` | 事务执行；默认重试 3 次；`times` 必须为非负整数 |
 | `db.raw` | — | `Chain` | 底层 database 实例（惰性缓存） |
 
 ### 集合句柄（CollectionHandle）
@@ -119,7 +119,7 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 |---|---|---|---|
 | `col.doc(id)` | `id: DocumentId`（`string \| number`） | `DocumentHandle` | 取文档引用；支持数字与任意非空字符串 ID（拒绝 `/`、`..`、`\` 路径穿越字符） |
 | `col.add(data)` | `data: Record<string, unknown> \| Array<Record<string, unknown>>` | `Promise<AddResult>` (`{ id? / ids? / insertedIds?, requestId? }`) | 对齐官方单次批量 `add`；允许携带 `_id`，禁止 `_openid` |
-| `col.addAll(docs)` | `docs: Array<Record<string, unknown>>` | `Promise<AddResult>` (`{ ids: string[] }`) | 兼容批量入口，每批 20 条调用官方批量 `add`；**非原子**，部分失败抛 `DB_ADD_ALL_PARTIAL` 并给出已成功条数 |
+| `col.addAll(docs)` | `docs: Array<Record<string, unknown>>` | `Promise<AddResult>` (`{ ids: string[] }`) | 兼容批量入口，每 20 条为一批并发调用单条 `add`；**非原子**，部分失败抛 `DB_ADD_ALL_PARTIAL` 并给出已成功条数 |
 | `col.where(condition?)` | `condition?: QueryCondition` | `QueryBuilder` | 创建查询，默认空条件 |
 | `col.get()` | 无 | `Promise<GetResult>` (`{ data: T[], total?, requestId? }`) | 查询集合（默认 limit 100，对齐官方） |
 | `col.count()` | 无 | `Promise<CountResult>` (`{ total: number }`) | 统计文档数 |
@@ -132,7 +132,7 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 |---|---|---|---|
 | `q.where(condition)` | `condition: QueryCondition` | `QueryBuilder` | 追加过滤条件；递归校验危险操作符与键数预算 |
 | `q.orderBy(field, direction?)` | `field: string`, `direction?: 'asc' \| 'desc'` | `QueryBuilder` | 排序字段，最长 64 字符，支持 `_id` 等合法字段名 |
-| `q.limit(value)` | `value: number` | `QueryBuilder` | 限制条数（默认 100，对齐官方），钳制到 0–1000 并取整 |
+| `q.limit(value)` | `value: number` | `QueryBuilder` | 限制条数（默认 100，对齐官方），上限 1000 并取整；非正值抛 `DB_INVALID_LIMIT`（避免全量导出） |
 | `q.skip(value)` | `value: number` | `QueryBuilder` | 跳过条数，非负整数取整后透传（官方未设上限） |
 | `q.field(fields)` | `fields: Record<string, boolean \| 0 \| 1>` | `QueryBuilder` | 字段投影 |
 | `q.get()` | 无 | `Promise<GetResult>` | 执行查询（可重试） |
@@ -147,6 +147,7 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 |---|---|---|---|
 | `doc.field(projection)` | `projection: Record<string, boolean \| 0 \| 1>` | `DocumentHandle` | 指定返回字段 |
 | `doc.get()` | 无 | `Promise<GetResult>` | 读取文档，不存在返回空数组 |
+| `doc.create(data)` | `data: Record<string, unknown>` | `Promise<unknown>` | 创建文档（事务内 `tx.collection().doc().create()` 场景，对齐官方） |
 | `doc.set(data)` | `data: Record<string, unknown>` | `Promise<SetResult>` (`{ updated?, created? }`) | 覆盖写入（不存在则创建） |
 | `doc.update(data)` | `data: Record<string, unknown>` | `Promise<UpdateResult>` | 局部更新 |
 | `doc.remove()` | 无 | `Promise<RemoveResult>` | 删除文档 |
@@ -321,7 +322,7 @@ const signed = await storage.createSignedUrl('users/u1/avatar.png', 3600, { down
 |---|---|---|---|
 | `adaptSession(session)` | `unknown` | `FrameworkSession` | 官方 `access_token`/`refresh_token`/`expires_in` 补出 camelCase 别名 |
 | `toOfficialSession(session)` | `unknown` | `OfficialSession` | 反向转回 snake_case（含 `expires_in`）供官方 `setSession` 使用 |
-| `validateUploadPolicy(options, config?)` | `UploadOptions`, `StorageSecurityConfig?` | `void` | 上传前校验路径、大小、MIME 与扩展名白名单 |
+| `validateUploadPolicy(options, config?)` | `UploadPolicyOptions`, `StorageSecurityConfig?` | `void` | 上传前校验路径、大小、MIME 与扩展名白名单 |
 | `validatePresignExpiry(expiry?, maxExpiry?)` | `number?`, `number?` | `number` | 归一签名有效期：缺省或非法回退 300；仅当显式提供 `maxExpiry` 时钳制到该上限，不再施加全局 900 秒限制 |
 | `sanitizeFunctionOptions(options)` | `Record<string, unknown>` | `Record<string, unknown>` | 只保留官方字段（`name/data/type/method/path/header/parse/query/search`）；`options.callback` 会被过滤，callback 请作为 `callFunctionV4` 第二参数传入 |
 | `validateConnectorMethod(method?)` | `string?` | `string` | 归一为小写并检查连接器方法白名单，缺省 `post`（连接器所在的 `app.apis` 属官方已废弃模块，需额外安装 `@cloudbase/apis` 并 `registerApis`） |
@@ -334,8 +335,8 @@ import {
     sanitizeFunctionOptions, validateConnectorMethod, normalizeFunctionResponse,
 } from 'cloudsdkone'
 
-const user = (await app.getAuth().getUser()).data.user
-const session = adaptSession(user)
+const { data: { session } } = await app.getAuth().getSession()
+const adapted = adaptSession(session)
 await app.getAuth().setSession(toOfficialSession({ accessToken: 'at', refreshToken: 'rt' }))
 
 validateUploadPolicy({ cloudPath: 'images/a.png', filePath: bytes, mimeType: 'image/png' }, {
@@ -350,7 +351,10 @@ const method = validateConnectorMethod('get') // 使用 app.apis 前需按官方
 
 校验失败统一抛 `CloudBaseSdkError`。
 
-`UploadOptions`：`cloudPath`（必填）、`filePath` / `fileBody`（二选一，同时传入抛 `STORAGE_INVALID_OPTIONS`）、`mimeType`、`size`、`headers`、`onUploadProgress`。本地路径对象 `{ filePath: string }` 必须显式提供 `size`。
+两组上传类型按契约分离，避免同名冲突：
+
+- `FileBody` / `UploadOptions`：官方 v4 上传契约（`app.storage.from(bucket).upload` 的 body/options 参数），供 `BucketStorageService.upload/update` 使用；`UploadOptions` 含 `contentType`/`upsert` 等官方字段。
+- `UploadPolicyOptions`（内容类型 `UploadPolicyBody`）：`validateUploadPolicy` 的旧口径入参，`cloudPath`（必填）、`filePath` / `fileBody`（二选一，同时传入抛 `STORAGE_INVALID_OPTIONS`）、`mimeType`、`size`、`headers`、`onUploadProgress`。本地路径对象 `{ filePath: string }` 必须显式提供 `size`。
 
 `StorageSecurityConfig`：`allowedMimeTypes`、`allowedExtensions`、`maxFileSize`、`maxSignedExpiry`（供消费端传给官方签名接口；不传时 `validatePresignExpiry` 不再限制 900 秒）。
 
@@ -442,6 +446,7 @@ await withPg(config, async (client) => client.queryValue<number>(sql`select coun
 在纯 `pg` 连接之上以参数化 SQL 复刻官方 Web v4 `db.from()/db.rpc()` 调用形态（`db.from(table)` 提供 `select/insert/update/upsert/delete`，`db.rpc(fn, params, options)` 提供函数调用；支持过滤器、修饰符与关联查询，await 时返回 `{ data, error, count? }`）：
 
 - `upsert` 未传 `onConflict` 时按 `pg_index` 主键冲突更新，无法确定主键时返回错误；`ignoreDuplicates` 可同时保留 `onConflict` 目标；多行写入缺失列使用 `DEFAULT`。
+- `upsert` 不支持过滤器（带过滤器返回错误且不执行 SQL），所有写入行必须包含冲突列；避免把「按过滤更新」误当作 `ON CONFLICT` 处理。
 - `update` / `delete` 必须带至少一个过滤器，否则返回错误且不执行 SQL。
 - 嵌入关联外键默认从 `pg_constraint` 自动加载（可注入 `relations` 覆盖）；支持嵌入星号（`to_jsonb` 聚合）、`count`、`!inner`、`!外键/约束名` 消歧、关联列过滤（`EXISTS`）、引用表排序/`limit`/`range` 与 `order("alias(column)")`。
 - `rpc` 对标量/JSON 返回自动解包，`SETOF` 表函数保持行数组并支持链式过滤/排序/分页；`options.get` 为兼容官方签名被接受（直连 SQL 始终本地执行），`count` 的 `planned`/`estimated` 模式统一按精确计数执行。
@@ -494,7 +499,7 @@ RPC 函数（`cb_kv_get`/`set`/`insert`/`update`/`update_where`/`replace_where`/
 | 注册与登录 | `signUp`、`signInWithPassword`、`signInWithOtp`、`verifyOtp`、`resend`、`signInAnonymously`、`signInWithOAuth`、`signInWithOpenId`、`signInWithPhoneAuth`、`signInWithSAML`、`signInWithSSO`、`signInWithCAS`、`exchangeTicketForSession`、`signInWithCustomTicket`、`signInWithIdToken`、`exchangeCodeForSession` |
 | 会话 | `setSession`、`getSession`、`getUser(jwt?)`、`refreshSession`、`signOut`、`onAuthStateChange`、`getClaims(jwt?)` |
 | 用户与身份源 | `updateUser`、`resetPasswordForEmail`、`reauthenticate`、`linkIdentity`、`unlinkIdentity`、`getUserIdentities` |
-| 票据与多因素 | `createTicket(uid, options?)`（Node 服务端，需客户端提供对应能力）、`auth.mfa`（官方 MFA 子门面，含 enroll/challenge/verify/list/assuranceLevel/unenroll） |
+| 票据与多因素 | `createTicket(uid, options?)`（Node 服务端，需 `authMode: 'cloudbase'` 且客户端提供对应能力，见第 8 章）、`auth.mfa`（官方 MFA 子门面，含 enroll/challenge/verify/challengeAndVerify/list/assuranceLevel/unenroll） |
 
 ```ts
 import { AuthService } from 'cloudsdkone'
@@ -519,24 +524,79 @@ Postgres CDC 过滤器 `postgresChangesFilter` 及全部 Realtime 类型（频�
 
 ### AI 能力（AIService）
 
-`AIService` 收口 `app.ai()`，模型实例与 Bot 均为官方对象，`generateText` / `streamText` / `generateImage` / `sendMessage` 按官方文档使用。
+`AIService` 收口 `app.ai()`：模型实例、Bot 与错误契约均为官方原样，方法签名与返回类型对齐 Web v4 官方文档（`ai.md`）。底层实例经 `client` / `createModel` / `createImageModel` / `bot` 暴露，门面额外提供文档方法的显式封装，便于静态检查。
 
 | 接口 | 参数 | 返回值 | 用途 |
 |---|---|---|---|
-| `ai.createModel(model, options?)` | `model: string`（模型组名，官方示例 `cloudbase`）, `options?` | `ChatModelInstance` | 创建对话模型 |
-| `ai.createImageModel(provider)` | `provider: string`（如 `hunyuan-image`） | `ImageModelInstance` | 创建图像生成模型 |
-| `ai.registerFunctionTool(tool)` | 官方函数工具定义 | `void` | 注册可被大模型调用的函数工具；同一 AI 实例缓存，对后续 `createModel` 生效 |
+| `ai.client` | — | `AIInstance` | 底层官方 AI 实例（缓存同一实例） |
+| `ai.createModel(model, options?)` | `model: string`（模型组名，官方示例 `cloudbase`）, `options?` | `ChatModelInstance` | 创建对话模型，模型组名；具体模型 ID 在生成入参 `model` 字段指定 |
+| `ai.createImageModel(provider)` | `provider: 'hunyuan-image' \| 'cloudbase' \| string` | `ImageModelInstance<T>` | 创建图像生成模型，保留 provider 泛型 |
+| `ai.registerFunctionTool(tool)` | `FunctionTool` | `void` | 注册函数工具；同一 AI 实例缓存，对后续 `createModel` 生效 |
 | `ai.registerModel(name, model)` | `name: string`, `model` | `void` | 注册自定义模型（官方 AI 页未列，属底层能力透传） |
-| `ai.bot` | — | `BotInstance` | 官方 Bot（Agent）子门面 |
+| `ai.generateText(input, options?)` | `ChatGenerateTextInput`（含 `model`/`messages`/`temperature`/`topP`/`toolChoice`/`tools`/`maxSteps`/`onStepFinish` 等）, `ReqOptions?` | `Promise<ChatGenerateTextResult>` | 对话生成，默认 `cloudbase` 模型组；结果体含 `text`/`messages`/`usage`/`rawResponses` 与可选 `error` |
+| `ai.streamText(input, options?)` | 同上, `ReqOptions?` | `Promise<ChatStreamTextResult>` | 流式生成，`textStream`/`dataStream` 为官方异步流 |
+| `ai.generateImage(input)` | `HunyuanARGenerateImageInput` | `Promise<HunyuanARGenerateImageOutput>` | 图像生成，默认 `hunyuan-image`；仅服务端可用 |
+| `ai.bot` | — | `BotInstance` | 官方 Bot 实例（文档外能力可直接用） |
+
+官方 `Bot` 类全部 20 个方法均有 `ai.botXxx(props, options?)` 显式封装（`options?: ReqOptions` 透传 timeout）。文档列出的 10 个方法返回官方流或按文档字段收窄的响应类型：
+
+| 接口 | 返回值 |
+|---|---|
+| `ai.botGet(props)` | `Promise<BotInfo>` |
+| `ai.botList(props)` | `Promise<BotListResult>`（`total` / `botList`） |
+| `ai.botSendMessage(props)` | `Promise<BotStreamResult>`（`textStream` / `dataStream` / `eventSourceStream`） |
+| `ai.botGetChatRecords(props)` | `Promise<ChatRecordsResult>`（`total` / `recordList`） |
+| `ai.botSendFeedback(props)` | `Promise<void>` |
+| `ai.botGetFeedback(props)` | `Promise<FeedbackResult>`（`feedbackList` / `total`） |
+| `ai.botUploadFiles(props)` | `Promise<void>` |
+| `ai.botGetRecommendQuestions(props)` | `Promise<BotStreamResult>` |
+| `ai.botCreateConversation(props)` | `Promise<Conversation>` |
+| `ai.botGetConversation(props)` | `Promise<ConversationListResult>`（`total` / `conversations`） |
+
+另 10 个为官方 SDK 提供但 `ai.md` 未列出的方法，返回官方契约（`Promise<Object>` 或流），入参类型从官方 Bot 方法推导并以 `Bot*Input` 导出：
+
+| 接口 | 返回值 |
+|---|---|
+| `ai.botCreate(props)` | `Promise<Object>` |
+| `ai.botUpdate(props)` | `Promise<Object>` |
+| `ai.botDelete(props)` | `Promise<Object>` |
+| `ai.botDeleteConversation(props)` | `Promise<Object>` |
+| `ai.botSpeechToText(props)` | `Promise<Object>` |
+| `ai.botTextToSpeech(props)` | `Promise<Object>` |
+| `ai.botGetTextToSpeechResult(props)` | `Promise<Object>` |
+| `ai.botGenerateBot(props)` | `Promise<BotStreamResult>` |
+| `ai.botGetPreview(props)` | `Promise<BotStreamResult>` |
+| `ai.botGenerateImage(props)` | `Promise<Object>`（Bot 内置生图，区别于图像模型 `generateImage`） |
 
 ```ts
 import { AIService } from 'cloudsdkone'
 const ai = new AIService(app)
-const model = ai.createModel('cloudbase')
-const result = await model.generateText({ model: 'hunyuan-v3', messages: [{ role: 'user', content: '你好' }] })
+const result = await ai.generateText({ model: 'hy3', messages: [{ role: 'user', content: '你好' }] })
+// 生成类错误在结果体 error 字段返回，不抛异常，须主动判别
+if (result.error) {
+    console.error('生成失败:', result.error)
+} else {
+    console.log(result.text)
+}
+const botInfo = await ai.botGet({ botId: 'botId-xxx' })
+const stream = await ai.botSendMessage({ botId: 'botId-xxx', msg: '你好', history: [] })
+for await (const text of stream.textStream) console.log(text)
 ```
 
-注：图像生成仅限服务端（Node.js）环境。
+**对齐结果（对齐 Web v4 `ai.md`）**
+
+- 方法签名：`createModel` 保留官方 `options`（`defaultModelSubUrl`），`createImageModel` 的 provider 泛型从官方 `'hunyuan-image' | 'cloudbase' | (string & {})` 推导，补齐此前缺失的 `'cloudbase'`。
+- 入参与返回：生成/流式入参从官方 `ReactModel.generateText/streamText` 推导（含文档列出的 `topP`/`toolChoice`/`maxSteps`/`onStepFinish`，以及官方额外的 `temperature`/`top_p`/`abortSignal`）；Bot 流式结果从官方 `sendMessage` 推导；文档声明但 SDK 未导出的 `BotInfo`/`BotListResult`/`ChatRecordsResult`/`FeedbackResult`/`Conversation`/`ConversationListResult` 按文档字段定义。
+- 错误处理：保持官方契约——生成结果体带可选 `error`，Bot 方法以 Promise 拒绝表达失败，门面不归一为 `CloudBaseSdkError`。
+- 类型导出：`ImageProvider` 与全部入参/返回契约从主入口转出；Bot 20 个方法全部封装——文档 10 个（语义化返回）+ 文档外 10 个（官方 `Promise<Object>`/流，入参以 `Bot*Input` 转出）。
+
+**处理约定（已定，无需再确认）**
+
+1. **模型组**：便捷方法 `generateText`/`streamText` 固定 `cloudbase`、`generateImage` 固定 `hunyuan-image`，与官方文档基础示例一致。不给便捷方法增加 `provider` 参数（会使返回类型退化为联合类型，破坏静态检查）；自定义模型组经 `createModel`/`createImageModel` 取官方实例调用。`generateImage` 固定 provider 意味着 `cloudbase` provider 的多模态生图（`CloudbaseGenerateImageInput`）不走便捷方法，需用 `ai.createImageModel('cloudbase').generateImage(...)`。
+2. **底层能力**：`createModel` 的 `options`（`defaultModelSubUrl`）与 `registerModel` 是官方 SDK 底层能力，官方 AI 文档页未列出。本包按底层签名透传（对齐文档不等于删减 SDK 能力），但将其标注为**非文档公开契约**：行为以 SDK 版本为准，本包不做跨版本兼容承诺，业务代码慎用。
+3. **错误与环境**：生成类 `error` 在结果体返回、Bot 方法以 Promise 拒绝表达失败，门面不归一、不做二次判别。调用方须主动判别 `result.error`（见上方示例，否则失败时 `result.text` 为空且无感知）；`streamText` 结果体同样带 `error`，流式消费前亦须判别。图像生成仅服务端可用，门面**不做运行时环境检测**（polyfill 环境可能误判），由消费端保证运行环境。
+
+注：此前 README 描述为「模型与 Bot 均为官方对象、方法按文档使用」，本轮已将文档方法显式封装到门面；随后进一步补齐官方 Bot 类全部 20 个方法（含文档外 10 个），同时保留 `ai.bot` 官方实例入口。
 
 ### 关系型门面（RdbService）
 
@@ -602,9 +662,9 @@ import type {
 ### 身份认证的平台边界
 
 - **Web**：必须使用 `@cloudbase/js-sdk` v4 内置认证；本包 `AuthService` 收口官方 GoTrue 全部方法（登录/会话/用户/身份源/密码/MFA），返回值沿用官方 `{ data, error }`；`adaptSession` / `toOfficialSession` 仅做会话字段口径适配。禁止用云函数自实现登录。
-- **云函数**：Node 端使用 js-sdk v4 的内置 Node 适配器（由本包 `CloudBaseApp` 在 Node 入口初始化），以官方调用者身份 `uid` / `customUserId` 作为授权依据；`openId` / `appId` 仅作微信侧标识，不单独用于授权。`getEndUserInfo` / `queryUserInfo` 的结果不要直接返回客户端。
+- **云函数**：Node 端使用 js-sdk v4 的内置 Node 适配器（由本包 `CloudBaseApp` 在 Node 入口初始化），以官方调用者身份 `uid` / `customUserId` 作为授权依据；`openId` / `appId` 仅作微信侧标识，不单独用于授权。v4 已移除 v3 的 `getUserInfo` / `getEndUserInfo` / `queryUserInfo` / `getClientIP` 等 Node 端查询方法，本包不提供。
 - **小程序**：天然免登录，云函数内从调用上下文读取 `WX_OPENID` 等；本包 `getWechatMiniContext` 只读取身份三元组，不读取密钥类变量。
-- **自定义登录**：私钥只放服务端配置 `CloudBaseConfig.credentials`，映射为官方 `private_key` / `private_key_id` / `env_id`；签发 ticket 后才交给可信客户端换票。`createTicket` 为 Node 端能力，官方 `@cloudbase/js-sdk` 已将 `jsonwebtoken` 声明为可选依赖；本地类型中该方法挂在 `cloudbase.auth.App` 上，默认 supabase/GoTrue 客户端是否挂载需实测。`AuthService.createTicket` 在客户端未提供该方法时抛 `AUTH_METHOD_NOT_SUPPORTED`，不会静默失败。
+- **自定义登录**：私钥只放服务端配置 `CloudBaseConfig.credentials`，映射为官方 `private_key` / `private_key_id` / `env_id`；签发 ticket 后才交给可信客户端换票。`createTicket` 为 Node 端能力，官方 `@cloudbase/js-sdk` 已将 `jsonwebtoken` 声明为可选依赖；该方法挂在遗留 `cloudbase.auth.App` 上，默认 `supabase`/GoTrue 客户端不提供，因此 `AuthService.createTicket` 需以 `authMode: 'cloudbase'` 初始化才可用，否则抛 `AUTH_METHOD_NOT_SUPPORTED`，不会静默失败。
 
 ### 云函数调用规范
 

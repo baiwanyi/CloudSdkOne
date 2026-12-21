@@ -1,7 +1,8 @@
 /**
  * CloudBase 应用实例管理器：封装 SDK 初始化、凭证内存存储与 LRU 实例缓存。
  * 复用约定：所有能力模块通过 CloudBaseApp.getInstance 获取同一底层 app，禁止各自 init。
- * 关键约束：secretId/secretKey 仅由配置注入不落盘；auth 实例必须同步获取，禁止 await。
+ * 关键约束：secretId/secretKey 仅由配置注入不落盘；auth 实例必须同步获取，禁止 await；
+ * 销毁实例时联动登出与实时频道清理，避免连接泄漏。
  */
 import cloudbase from '@cloudbase/js-sdk'
 import { normalizeFunctionResponse, sanitizeFunctionOptions } from '../adapters/functions'
@@ -196,22 +197,37 @@ export class CloudBaseApp {
         }
     }
 
-    /** 销毁实例：移除缓存并等待会话清理完成（登出失败不影响销毁） */
+    /** 销毁实例：移除缓存并等待会话与实时频道清理完成（清理失败不影响销毁） */
     destroy(): Promise<void> {
-        let signOutPromise: Promise<void> = Promise.resolve()
+        const cleanups: Promise<void>[] = []
         if (this.app) {
+            const app = this.app
             try {
                 const auth = this.getAuth()
                 if (auth && typeof auth.signOut === 'function') {
-                    signOutPromise = Promise.resolve(auth.signOut()).then(() => undefined).catch(() => undefined)
+                    cleanups.push(Promise.resolve(auth.signOut()).then(() => undefined).catch(() => undefined))
                 }
             } catch {
                 // 会话清理失败不影响实例销毁
             }
+            const realtime = Reflect.get(app, 'realtime')
+            if (typeof realtime === 'function') {
+                try {
+                    const client: unknown = Reflect.apply(realtime, app, [])
+                    if (isRecord(client)) {
+                        const removeAll = client['removeAllChannels']
+                        if (typeof removeAll === 'function') {
+                            cleanups.push(Promise.resolve(Reflect.apply(removeAll, client, [])).then(() => undefined).catch(() => undefined))
+                        }
+                    }
+                } catch {
+                    // 频道清理失败不影响实例销毁
+                }
+            }
         }
         this.app = null
         getCache().delete(this.cacheKey)
-        return signOutPromise
+        return Promise.all(cleanups).then(() => undefined)
     }
 
     /** 清空所有实例缓存与内存凭证，并等待全部会话清理完成 */

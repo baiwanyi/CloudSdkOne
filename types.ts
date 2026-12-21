@@ -229,12 +229,6 @@ export interface CountResult {
     requestId?: string
 }
 
-/** 事务执行选项 */
-export interface TransactionOptions {
-    /** 事务冲突最大重试次数，默认 3 */
-    times?: number
-}
-
 /** 事务内文档引用：对齐官方 ITransactionDocument */
 export interface TransactionDocument {
     get(): Promise<GetResult>
@@ -269,7 +263,7 @@ export type AggregateStage =
     | 'addFields' | 'replaceRoot' | 'count' | 'geoNear'
     | 'bucket' | 'bucketAuto' | 'sample' | 'sortByCount'
 
-// ── 存储上传策略（validateUploadPolicy 的契约） ──
+// ── 存储上传类型：官方 v4 上传契约与上传策略校验契约分离 ──
 
 /** 浏览器 File/Blob 的结构化约束，避免 SDK 类型依赖 DOM */
 export interface BlobLike {
@@ -277,14 +271,23 @@ export interface BlobLike {
     readonly type?: string
 }
 
-/** 上传内容：字节数组/文本/浏览器 Blob/本地路径对象（Buffer 为 Uint8Array 子类） */
-export type FileBody = Uint8Array | string | BlobLike | { filePath: string }
+/** 官方 Bucket 文件 API：从 init 结果推导，避免重复声明官方类型 */
+type StorageBucketApi = ReturnType<ReturnType<typeof cloudbase.init>['storage']['from']>
 
-/** 上传选项：cloudPath 与内容二选一，白名单由 validateUploadPolicy 校验 */
-export interface UploadOptions {
+/** 官方 v4 上传内容：对齐 app.storage.from(bucket).upload 的 body 参数 */
+export type FileBody = Parameters<StorageBucketApi['upload']>[1]
+
+/** 官方 v4 上传选项：对齐 app.storage.from(bucket).upload 的 options 参数 */
+export type UploadOptions = NonNullable<Parameters<StorageBucketApi['upload']>[2]>
+
+/** 上传策略校验的内容：字节数组/文本/浏览器 Blob/本地路径对象（Buffer 为 Uint8Array 子类） */
+export type UploadPolicyBody = Uint8Array | string | BlobLike | { filePath: string }
+
+/** 上传策略校验选项：cloudPath 与内容二选一，白名单由 validateUploadPolicy 校验 */
+export interface UploadPolicyOptions {
     cloudPath: string
-    filePath?: FileBody
-    fileBody?: FileBody
+    filePath?: UploadPolicyBody
+    fileBody?: UploadPolicyBody
     headers?: Record<string, string>
     mimeType?: string
     size?: number

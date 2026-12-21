@@ -12,7 +12,7 @@ import type { CloudBaseApp } from '../../core'
 import type { DatabaseConfig } from '../../types'
 import type {
     GeoIntersectsOptions, GeoNearOptions, GeoWithinOptions,
-    QueryOperator, TransactionOptions, UpdateOperator,
+    QueryOperator, UpdateOperator,
 } from '../../types'
 import type { Chain } from './chain'
 import { CloudBaseSdkError, isFunction, isRecord } from '../../core'
@@ -141,18 +141,21 @@ export class DatabaseService {
         return this.invokeCommand('geoIntersects', [options])
     }
 
-    /** 执行事务：回调内通过 TransactionScope 操作集合 */
+    /**
+     * 执行事务：回调内通过 TransactionScope 操作集合。
+     * times 为事务冲突重试次数（位置参数，对齐官方文档），默认 3，须为非负整数。
+     */
     async runTransaction<T>(
         handler: (transaction: TransactionScope) => Promise<T>,
-        options?: TransactionOptions,
+        times?: number,
     ): Promise<T> {
         const raw = this.raw
         const runTransaction = raw['runTransaction']
         if (!isFunction(runTransaction)) {
             throw new CloudBaseSdkError('DB_TRANSACTION_UNAVAILABLE', 'database', '当前 SDK 不支持 runTransaction')
         }
-        const times = options?.times ?? 3
-        if (!Number.isInteger(times) || times < 0) {
+        const retryTimes = times ?? 3
+        if (!Number.isInteger(retryTimes) || retryTimes < 0) {
             throw new CloudBaseSdkError('DB_TRANSACTION_INVALID', 'database', '事务重试次数必须为非负整数')
         }
         const wrapped = async (transaction: unknown): Promise<T> => {
@@ -163,7 +166,7 @@ export class DatabaseService {
                 scope.invalidate()
             }
         }
-        const result: unknown = await Promise.resolve(Reflect.apply(runTransaction, raw, [wrapped, times]))
+        const result: unknown = await Promise.resolve(Reflect.apply(runTransaction, raw, [wrapped, retryTimes]))
         return result as T
     }
 }

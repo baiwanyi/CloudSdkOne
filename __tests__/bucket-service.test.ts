@@ -188,6 +188,24 @@ describe('BucketStorageService 官方签名透传', () => {
     })
 })
 
+describe('BucketStorageService 未配置前缀时的基础路径校验', () => {
+    it('list 拒绝非法路径且不调用官方方法', async () => {
+        const { service, calls } = createStub()
+        for (const path of ['/absolute', 'a//b', 'a/../b', 'cloud://bucket/x']) {
+            await expectSdkError(() => service.list(path), 'STORAGE_INVALID_PATH')
+        }
+        expect(calls.filter((call) => call.method === 'list')).toHaveLength(0)
+    })
+
+    it('list 允许省略路径、合法前缀与结尾斜杠', async () => {
+        const { service, calls } = createStub()
+        await service.list()
+        await service.list('users/u1')
+        await service.list('users/u1/')
+        expect(calls.filter((call) => call.method === 'list')).toHaveLength(3)
+    })
+})
+
 describe('BucketStorageService 归属前缀校验（构造配置 prefix）', () => {
     it('允许前缀内路径并转发给官方方法', async () => {
         const { service, calls } = createStub('users/u1')

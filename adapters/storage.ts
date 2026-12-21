@@ -1,10 +1,11 @@
 /**
  * 云存储上传策略薄适配：路径、大小、MIME、扩展名与签名有效期白名单校验。
- * 复用约定：纯函数，消费端在调用官方存储 API 前使用；失败统一抛 CloudBaseSdkError。
+ * 复用约定：纯函数，消费端在调用官方存储 API 前使用；失败统一抛 CloudBaseSdkError；
+ * 策略入参使用 UploadPolicyOptions 旧口径，与官方 v4 的 UploadOptions 分开，避免同名冲突。
  * 关键约束：路径解码后按白名单校验，禁止编码穿越与控制字符；有效期仅在显式传入上限时钳制，
  * 不施加全局秒数上限；所有数值边界收敛在本文件。
  */
-import type { BlobLike, FileBody, StorageSecurityConfig, UploadOptions } from '../types'
+import type { BlobLike, StorageSecurityConfig, UploadPolicyBody, UploadPolicyOptions } from '../types'
 import { CloudBaseSdkError, isRecord } from '../core'
 
 /** 默认签名有效期（秒） */
@@ -18,7 +19,7 @@ function isBlobLike(value: unknown): value is BlobLike {
 }
 
 /** 推断文件大小 */
-function inferSize(body: FileBody | undefined): number {
+function inferSize(body: UploadPolicyBody | undefined): number {
     if (body === undefined) return 0
     if (typeof body === 'string') return new TextEncoder().encode(body).byteLength
     if (body instanceof Uint8Array) return body.byteLength
@@ -27,7 +28,7 @@ function inferSize(body: FileBody | undefined): number {
 }
 
 /** 推断 MIME 类型 */
-function inferMimeType(body: FileBody | undefined): string | undefined {
+function inferMimeType(body: UploadPolicyBody | undefined): string | undefined {
     if (typeof body === 'string') return 'text/plain'
     if (isBlobLike(body) && typeof body.type === 'string' && body.type.length > 0) return body.type
     return undefined
@@ -79,7 +80,7 @@ function sanitizePresignExpiry(expiry?: number, maxExpiry?: number): number {
 }
 
 /** 解析上传内容与推断值：显式 size/mimeType 优先 */
-function resolveUploadContent(options: UploadOptions): { body: FileBody | undefined; size: number; mimeType: string | undefined } {
+function resolveUploadContent(options: UploadPolicyOptions): { body: UploadPolicyBody | undefined; size: number; mimeType: string | undefined } {
     if (options.filePath !== undefined && options.fileBody !== undefined) {
         throw new CloudBaseSdkError('STORAGE_INVALID_OPTIONS', 'storage', 'filePath 与 fileBody 不能同时提供')
     }
@@ -128,7 +129,7 @@ function validateUploadExtension(cloudPath: string, allowed?: readonly string[])
 }
 
 /** 校验上传策略：路径、MIME、扩展名与大小白名单 */
-export function validateUploadPolicy(options: UploadOptions, config?: StorageSecurityConfig): void {
+export function validateUploadPolicy(options: UploadPolicyOptions, config?: StorageSecurityConfig): void {
     validateUploadPath(options.cloudPath)
     const { size, mimeType } = resolveUploadContent(options)
     validateUploadSize(size, config?.maxFileSize)

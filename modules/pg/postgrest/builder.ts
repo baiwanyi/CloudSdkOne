@@ -3,8 +3,9 @@
  * 复用约定：select/insert/update/upsert/delete/rpc 共用同一执行骨架，过滤器编译复用 filters.ts，
  * 投影编译复用 select.ts；构建器实现 PromiseLike，await 时执行并产出 { data, error }。
  * 关键约束：所有值经 $n 占位符绑定，表名/列名经白名单转义；limit/offset 与冲突列严格校验，
- * 禁止把外部字符串拼进 SQL；update/delete 必须带过滤器；upsert 未指定 onConflict 时按主键冲突更新；
- * select/maybeSingle 在结果层校验行数，head/count 走独立计数分支；关联外键缺失时从系统目录懒加载。
+ * 禁止把外部字符串拼进 SQL；update/delete 必须带过滤器；upsert 不支持过滤器且每行须含冲突列，
+ * 未指定 onConflict 时按主键冲突更新；select/maybeSingle 在结果层校验行数，head/count 走独立计数分支；
+ * 关联外键缺失时从系统目录懒加载。
  */
 
 import { escapeIdentifier } from '../sql'
@@ -372,6 +373,15 @@ export class PgPostgrestBuilder<T> implements PgPostgrestQuery<T> {
             )).join(', ')})`).join(', ')
             let sql = `INSERT INTO ${table} (${quoted.join(', ')}) VALUES ${values}`
             if (this.state.operation === 'upsert') {
+                if (conflictColumns !== undefined && conflictColumns.length > 0) {
+                    for (const row of rows) {
+                        for (const column of conflictColumns) {
+                            if (!Object.prototype.hasOwnProperty.call(row, column)) {
+                                throw new Error(`upsert 每行必须包含主键列 ${column}`)
+                            }
+                        }
+                    }
+                }
                 const target = conflictColumns === undefined
                     ? undefined
                     : conflictColumns.map((column) => escapeIdentifier(column)).join(', ')
@@ -655,6 +665,9 @@ export class PgPostgrestBuilder<T> implements PgPostgrestQuery<T> {
             if (isWrite) {
                 if ((this.state.operation === 'update' || this.state.operation === 'delete') && this.state.filters.length === 0) {
                     throw new Error(`${this.state.operation} 必须带至少一个过滤器`)
+                }
+                if (this.state.operation === 'upsert' && this.state.filters.length > 0) {
+                    throw new Error('upsert 不支持过滤器，请使用 onConflict 指定冲突列')
                 }
                 const conflictColumns = this.state.operation === 'upsert' ? await this.resolveUpsertConflict() : undefined
                 const sql = this.buildWriteSql(context, conflictColumns)

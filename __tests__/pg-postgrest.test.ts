@@ -423,6 +423,22 @@ describe('PostgREST 契约对齐修复', () => {
         expect(response.error?.message).toContain('onConflict')
     })
 
+    it('upsert 带过滤器时返回错误且不执行 SQL', async () => {
+        const executor = createExecutor()
+        const response = await new PgPostgrest(executor)
+            .from('articles').upsert({ id: 1, title: 't' }, { onConflict: 'id' }).eq('status', 'x')
+        expect(response.error?.message).toContain('不支持过滤器')
+        expect(executor.calls).toHaveLength(0)
+    })
+
+    it('upsert 缺失主键列时返回错误且不执行 SQL', async () => {
+        const executor = createExecutor()
+        const response = await new PgPostgrest(executor)
+            .from('articles').upsert({ title: 't' }, { onConflict: 'id' })
+        expect(response.error?.message).toContain('主键列')
+        expect(executor.calls).toHaveLength(0)
+    })
+
     it('ignoreDuplicates 与 onConflict 同时指定时保留冲突列', async () => {
         const executor = createExecutor()
         await new PgPostgrest(executor).from('articles').upsert({ id: 1 }, { ignoreDuplicates: true, onConflict: 'id' })

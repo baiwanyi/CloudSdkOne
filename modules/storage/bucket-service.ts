@@ -95,11 +95,11 @@ export class BucketStorageService {
         return assertPathInPrefix(path, this.prefix)
     }
 
-    /** 解析列举前缀：配置了 prefix 时允许省略、等于前缀或位于其下 */
+    /** 解析列举前缀：非空路径先做基础校验，配置 prefix 时再校验归属（允许省略、等于前缀或位于其下） */
     private resolveListPath(path: string | undefined): string | undefined {
-        if (this.prefix === undefined) return path
         if (path === undefined || path.trim().length === 0) return this.prefix
         const normalized = normalizePrefix(path)
+        if (this.prefix === undefined) return path
         if (normalized === this.prefix || normalized.startsWith(`${this.prefix}/`)) return path
         throw new CloudBaseSdkError('STORAGE_PATH_FORBIDDEN', 'permission', '对象路径不在允许的归属前缀范围内')
     }

@@ -1,10 +1,50 @@
 /**
- * AI 模块统一出口：门面服务与官方 AI 类型转出。
- * 复用约定：消费端通过 AIService 创建模型与 Bot，生成/流式方法沿用官方模型实例 API。
+ * AI 模块统一出口：门面服务、官方与文档对齐类型转出。
+ * 复用约定：消费端通过 AIService 创建模型、生成内容与操作 Bot，方法签名沿用官方文档；
+ * 类型优先复用官方推导，文档语义化响应类型由 types.ts 按文档字段定义。
  * 关键约束：本 barrel 仅聚合导出，不触发 AI 初始化。
  */
 export { AIService } from './service'
-export type { AIInstance, ChatModelInstance, ImageModelInstance, BotInstance } from './service'
+export type { ImageProvider } from './service'
+export type {
+    AIInstance,
+    BotCreateConversationInput,
+    BotCreateInput,
+    BotDeleteConversationInput,
+    BotDeleteInput,
+    BotFeedback,
+    BotGenerateBotInput,
+    BotGenerateImageInput,
+    BotGetChatRecordsInput,
+    BotGetConversationInput,
+    BotGetFeedbackInput,
+    BotGetInput,
+    BotGetPreviewInput,
+    BotGetRecommendQuestionsInput,
+    BotGetTextToSpeechResultInput,
+    BotInfo,
+    BotInstance,
+    BotListInput,
+    BotListResult,
+    BotSendFeedbackInput,
+    BotSendMessageInput,
+    BotSpeechToTextInput,
+    BotStreamResult,
+    BotTextToSpeechInput,
+    BotUpdateInput,
+    BotUploadFilesInput,
+    ChatGenerateTextInput,
+    ChatGenerateTextResult,
+    ChatModelInstance,
+    ChatRecord,
+    ChatRecordsResult,
+    ChatStreamTextInput,
+    ChatStreamTextResult,
+    Conversation,
+    ConversationListResult,
+    FeedbackResult,
+    ImageModelInstance,
+} from './service'
 export type {
     AI,
     Bot,

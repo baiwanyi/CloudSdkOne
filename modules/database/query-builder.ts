@@ -41,12 +41,12 @@ export class QueryBuilder {
         return new QueryBuilder(toChain(call(this.chain, 'orderBy', field, direction), 'orderBy'))
     }
 
-    /** 限制返回条数（钳制到 0~1000） */
+    /** 限制返回条数（上限 1000，非正值抛错） */
     limit(value: number): QueryBuilder {
         return new QueryBuilder(toChain(call(this.chain, 'limit', sanitizeLimit(value)), 'limit'))
     }
 
-    /** 跳过指定条数（钳制到 0~10000） */
+    /** 跳过指定条数（非负，官方未设上限） */
     skip(value: number): QueryBuilder {
         return new QueryBuilder(toChain(call(this.chain, 'skip', sanitizeSkip(value)), 'skip'))
     }

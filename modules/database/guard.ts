@@ -1,7 +1,7 @@
 /**
  * NoSQL 查询参数安全校验：集合名、文档 ID、过滤条件、写入载荷与分页参数。
  * 复用约定：纯函数、无副作用，由数据库服务在每次调用底层 SDK 前统一调用；失败统一抛 DB_* 错误。
- * 关键约束：递归拒绝危险操作符、保留字段与超限嵌套/键数；钳制 limit/skip 防止全量导出。
+ * 关键约束：递归拒绝危险操作符、保留字段与超限嵌套/键数；limit 非正值抛错、skip 钳制非负，防止全量导出。
  * 【安全设计说明】校验只覆盖字符串键名与对象层级，不解析官方 command 的内部语义；调用方不得把用户输入直接作为操作符工厂入参。
  */
 import { CloudBaseSdkError, isRecord } from '../../core'
@@ -178,10 +178,13 @@ export function validateProjection(projection: Record<string, boolean | 0 | 1>):
     }
 }
 
-/** 钳制 limit：官方默认 100；undefined/非有限值回退 100，负数回退 0，上限 1000 且取整 */
+/**
+ * 钳制 limit：官方默认 100；undefined/非有限值回退 100，上限 1000 且取整。
+ * 非正值抛错而非回退 0，避免 limit(0) 在底层退化为「不限制」导致全量导出。
+ */
 export function sanitizeLimit(limit: number | undefined): number {
     if (limit === undefined || !Number.isFinite(limit)) return 100
-    if (limit <= 0) return 0
+    if (limit <= 0) throw new CloudBaseSdkError('DB_INVALID_LIMIT', 'database', 'limit 必须为正整数')
     return Math.min(Math.floor(limit), MAX_QUERY_LIMIT)
 }
 

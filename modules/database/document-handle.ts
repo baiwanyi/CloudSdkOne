@@ -1,6 +1,6 @@
 /**
- * 文档引用：封装单文档读取、覆盖写入、局部更新与删除。
- * 复用约定：写入载荷统一经 guard 校验，读写经 operations 归一。
+ * 文档引用：封装单文档读取、创建、覆盖写入、局部更新与删除。
+ * 复用约定：写入载荷统一经 guard 校验，读写经 operations 归一；create 供事务内创建文档使用。
  * 关键约束：载荷不得包含 _id/_openid；写操作不自动重试；官方已废弃的 watch() 不在本门面提供。
  */
 import { call, toChain } from './chain'
@@ -35,6 +35,12 @@ export class DocumentHandle {
     /** 读取文档，不存在返回空数组 */
     async get(): Promise<GetResult> {
         return toGetResult(await executeRead(this.chain, 'get'))
+    }
+
+    /** 创建文档（事务内创建场景，对齐官方 doc().create()） */
+    async create(data: Record<string, unknown>): Promise<unknown> {
+        validateWriteData(data)
+        return executeWrite(this.chain, 'create', data)
     }
 
     /** 覆盖写入（不存在则创建） */
