@@ -1,0 +1,40 @@
+{
+    "name": "cloudsdkone",
+    "version": "0.1.0",
+    "type": "module",
+    "private": true,
+    "description": "CloudBase 云函数内部公共 SDK：实例管理、数据库门面、薄适配函数与 Node 专用 PG 直连，以及共享 store 契约",
+    "exports": {
+        ".": "./index.ts",
+        "./package.json": "./package.json",
+        "./contracts": "./contracts.ts",
+        "./core": "./core/index.ts",
+        "./core/*": "./core/*.ts",
+        "./adapters": "./adapters/index.ts",
+        "./adapters/*": "./adapters/*.ts",
+        "./modules": "./modules/index.ts",
+        "./modules/*": "./modules/*.ts",
+        "./modules/pg": "./modules/pg/index.ts",
+        "./modules/database": "./modules/database/index.ts",
+        "./modules/storage": "./modules/storage/index.ts",
+        "./modules/pg/store": "./modules/pg/store/index.ts",
+        "./modules/pg/store/*": "./modules/pg/store/*.ts",
+        "./modules/database/*": "./modules/database/*.ts",
+        "./modules/storage/*": "./modules/storage/*.ts",
+        "./types": "./types.ts"
+    },
+    "scripts": {
+        "typecheck": "tsc --noEmit",
+        "test": "vitest run --reporter=verbose"
+    },
+    "dependencies": {
+        "@cloudbase/js-sdk": "4.1.0-beta.4",
+        "pg": "^8.23.1"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.11",
+        "@types/pg": "^8.23.1",
+        "typescript": "^7.1.2",
+        "vitest": "^5.1.2"
+    }
+}

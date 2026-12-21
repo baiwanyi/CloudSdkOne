@@ -1,0 +1,23 @@
+{
+    // 类型检查专用配置：与消费方 cloudfunctionone 同口径（tsc 只检查、esbuild 只产出）。
+    // SDK 运行在 Node 环境，不引入 DOM lib；customConditions: node 使 @cloudbase/js-sdk 解析到 Node 入口。
+    "compilerOptions": {
+        "module": "preserve",
+        "target": "esnext",
+        "lib": ["ESNext"],
+        "moduleDetection": "force",
+        "isolatedModules": true,
+        "resolveJsonModule": true,
+        "customConditions": ["node"],
+        "noEmit": true,
+        "skipLibCheck": true,
+        "strict": true,
+        "noUncheckedIndexedAccess": true,
+        "noUncheckedSideEffectImports": true,
+        "noImplicitOverride": true,
+        "noFallthroughCasesInSwitch": true,
+        "noImplicitReturns": true,
+        "types": ["node"]
+    },
+    "include": ["**/*.ts"]
+}

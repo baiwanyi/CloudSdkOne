@@ -1,0 +1,96 @@
+/**
+ * 初始化配置映射测试：覆盖公开配置到官方 init 入参的转换、默认值与敏感字段处理。
+ * 复用约定：buildInitOptions 为纯函数，测试传入内存存储桩，不触发 SDK 初始化。
+ * 关键约束：credentials 必须映射为官方 snake_case，context/lang 仅经 Reflect 注入。
+ */
+import { describe, expect, it } from 'vitest'
+import { buildInitOptions, type MemoryStorage } from '../core/init-options'
+
+const storage: MemoryStorage = {
+    mode: 'memory',
+    getItem: async () => null,
+    setItem: async () => undefined,
+    removeItem: async () => undefined,
+    clear: () => undefined,
+    getItemSync: () => null,
+    setItemSync: () => undefined,
+    removeItemSync: () => undefined,
+}
+
+describe('buildInitOptions', () => {
+    it('映射环境、密钥与接入模式并给出默认认证行为', () => {
+        const options = buildInitOptions({
+            env: 'env-1', secretId: 'id', secretKey: 'key', sessionToken: 'token',
+            region: 'ap-gz', timeout: 1000, accessKey: 'ak',
+        }, storage)
+        expect(options).toMatchObject({
+            env: 'env-1',
+            secretId: 'id',
+            secretKey: 'key',
+            sessionToken: 'token',
+            region: 'ap-gz',
+            timeout: 1000,
+            accessKey: 'ak',
+            endPointMode: 'GATEWAY',
+            persistence: 'none',
+            auth: { detectSessionInUrl: true },
+        })
+        expect(options['storage']).toBe(storage)
+    })
+
+    it('把自定义登录私钥映射为官方 snake_case', () => {
+        const options = buildInitOptions({
+            env: 'env-1',
+            credentials: { privateKey: 'pk', privateKeyId: 'kid', envId: 'env-1' },
+        }, storage)
+        expect(options['credentials']).toEqual({ private_key: 'pk', private_key_id: 'kid', env_id: 'env-1' })
+    })
+
+    it('透传语言与云函数上下文', () => {
+        const context = { eventID: 'e1' }
+        const options = buildInitOptions({ env: 'env-1', lang: 'zh-CN', context }, storage)
+        expect(options['lang']).toBe('zh-CN')
+        expect(options['context']).toBe(context)
+    })
+
+    it('认证配置可覆盖默认值并透传 GoTrue 扩展参数', () => {
+        const options = buildInitOptions({
+            env: 'env-1',
+            auth: {
+                persistence: 'local',
+                detectSessionInUrl: false,
+                autoRefreshToken: false,
+                flowType: 'pkce',
+                emitEvent: false,
+            },
+        }, storage)
+        expect(options['persistence']).toBe('local')
+        expect(options['auth']).toEqual({
+            detectSessionInUrl: false,
+            autoRefreshToken: false,
+            flowType: 'pkce',
+            emitEvent: false,
+        })
+    })
+
+    it('透传 authMode 与 throw，使业务错误按配置抛错或返回对象', () => {
+        const options = buildInitOptions({
+            env: 'env-1',
+            authMode: 'cloudbase',
+            throw: true,
+        }, storage)
+        expect(options['authMode']).toBe('cloudbase')
+        expect(options['throw']).toBe(true)
+    })
+
+    it('缺省 authMode/throw 时不写入，交由官方按 supabase 默认推导', () => {
+        const options = buildInitOptions({ env: 'env-1' }, storage)
+        expect(options).not.toHaveProperty('authMode')
+        expect(options).not.toHaveProperty('throw')
+    })
+
+    it('显式 throw=false 时仍透传，不被忽略', () => {
+        const options = buildInitOptions({ env: 'env-1', throw: false }, storage)
+        expect(options['throw']).toBe(false)
+    })
+})
