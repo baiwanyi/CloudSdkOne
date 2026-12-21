@@ -7,8 +7,7 @@
 import { CloudBaseSdkError, isRecord } from '../../core'
 
 const COLLECTION_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
-const DOC_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/
-const ORDER_FIELD_PATTERN = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)*$/
+const ORDER_FIELD_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/
 const FORBIDDEN_OPERATORS = new Set([
     '$where',
     '$regex',
@@ -21,7 +20,6 @@ const FORBIDDEN_OPERATORS = new Set([
     '$bucketAuto',
 ])
 const MAX_QUERY_LIMIT = 1000
-const MAX_QUERY_SKIP = 10000
 const MAX_FILTER_DEPTH = 10
 const MAX_FILTER_KEYS = 100
 const MAX_FILTER_TOTAL_KEYS = 500
@@ -45,7 +43,7 @@ export function validateCollectionName(name: string): void {
     }
 }
 
-/** 校验文档 ID：官方支持 string | number；数字须为有限整数，字符串须无路径穿越字符 */
+/** 校验文档 ID：官方支持 string | number；数字须为有限整数，字符串拒绝路径穿越字符 */
 export function validateDocId(id: string | number): void {
     if (typeof id === 'number') {
         if (!Number.isFinite(id) || !Number.isInteger(id)) {
@@ -58,9 +56,6 @@ export function validateDocId(id: string | number): void {
     }
     if (id.includes('/') || id.includes('..') || id.includes('\\')) {
         throw new CloudBaseSdkError('DB_INVALID_DOC_ID', 'database', `文档 ID 包含非法字符: ${id}`)
-    }
-    if (!DOC_ID_PATTERN.test(id)) {
-        throw new CloudBaseSdkError('DB_INVALID_DOC_ID', 'database', `无效的文档 ID: ${id}`)
     }
 }
 
@@ -95,6 +90,9 @@ function validateTree(value: unknown, depth: number, budget: FilterBudget, check
         return
     }
     if (!isRecord(value)) return
+    // 官方 command 表达式（如 db.command.eq / db.RegExp）带自定义原型，视为不可拆分的叶子值
+    const prototype: unknown = Object.getPrototypeOf(value)
+    if (prototype !== Object.prototype && prototype !== null) return
     const keys = Object.keys(value)
     budget.keys += keys.length
     if (budget.keys > MAX_FILTER_TOTAL_KEYS) {
@@ -187,10 +185,10 @@ export function sanitizeLimit(limit: number | undefined): number {
     return Math.min(Math.floor(limit), MAX_QUERY_LIMIT)
 }
 
-/** 钳制 skip：undefined/非有限值/负数回退 0，上限 10000 且取整 */
+/** 归一 skip：undefined/非有限值/负数回退 0，其余向下取整（官方未设上限） */
 export function sanitizeSkip(skip: number | undefined): number {
     if (skip === undefined || !Number.isFinite(skip) || skip < 0) return 0
-    return Math.min(Math.floor(skip), MAX_QUERY_SKIP)
+    return Math.floor(skip)
 }
 
 /** 校验排序字段名：字母开头，最多 64 字符 */

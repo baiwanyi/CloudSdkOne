@@ -2,9 +2,12 @@
  * 认证服务门面：把官方 GoTrue 客户端的全部认证能力收口到统一入口。
  * 复用约定：方法签名与返回值保持官方 { data, error } 语义，不重复实现认证逻辑；
  * 底层客户端由 CloudBaseApp.getAuth() 同步取得并复用。
- * 关键约束：本门面只做透传与类型收窄，不改变官方错误契约；mfa 由独立子门面暴露。
+ * 关键约束：本门面只做透传与类型收窄，不改变官方错误契约；mfa 由独立子门面暴露；
+ * createTicket 为 Node 端能力，客户端未提供该方法时抛出明确错误。
  */
+import { CloudBaseSdkError } from '../../core'
 import type { CloudBaseApp, SdkAuth } from '../../core'
+import type { CreateTicketOptions } from '../../types'
 
 /** 认证客户端实例类型（GoTrue） */
 export type AuthClientInstance = SdkAuth
@@ -65,6 +68,31 @@ export class AuthService {
         return this.client.signInWithOpenId(credentials)
     }
 
+    /** 微信小程序手机号授权登录 */
+    signInWithPhoneAuth(credentials: Parameters<AuthClientInstance['signInWithPhoneAuth']>[0]): ReturnType<AuthClientInstance['signInWithPhoneAuth']> {
+        return this.client.signInWithPhoneAuth(credentials)
+    }
+
+    /** SAML 身份源登录 */
+    signInWithSAML(credentials: Parameters<AuthClientInstance['signInWithSAML']>[0]): ReturnType<AuthClientInstance['signInWithSAML']> {
+        return this.client.signInWithSAML(credentials)
+    }
+
+    /** SSO 登录（providerId 或 domain 二选一） */
+    signInWithSSO(params: Parameters<AuthClientInstance['signInWithSSO']>[0]): ReturnType<AuthClientInstance['signInWithSSO']> {
+        return this.client.signInWithSSO(params)
+    }
+
+    /** CAS 身份源登录 */
+    signInWithCAS(credentials: Parameters<AuthClientInstance['signInWithCAS']>[0]): ReturnType<AuthClientInstance['signInWithCAS']> {
+        return this.client.signInWithCAS(credentials)
+    }
+
+    /** CAS 票据换会话 */
+    exchangeTicketForSession(ticket: string, options?: Parameters<AuthClientInstance['exchangeTicketForSession']>[1]): ReturnType<AuthClientInstance['exchangeTicketForSession']> {
+        return this.client.exchangeTicketForSession(ticket, options)
+    }
+
     /** 自定义登录票据登录 */
     signInWithCustomTicket(credentials: Parameters<AuthClientInstance['signInWithCustomTicket']>[0]): ReturnType<AuthClientInstance['signInWithCustomTicket']> {
         return this.client.signInWithCustomTicket(credentials)
@@ -123,6 +151,28 @@ export class AuthService {
     /** 发送重置密码邮件 */
     resetPasswordForEmail(email: string, options?: Parameters<AuthClientInstance['resetPasswordForEmail']>[1]): ReturnType<AuthClientInstance['resetPasswordForEmail']> {
         return this.client.resetPasswordForEmail(email, options)
+    }
+
+    /** 向已确认邮箱/手机号发送验证码，作为 nonce 传给 updateUser 完成敏感操作 */
+    reauthenticate(): ReturnType<AuthClientInstance['reauthenticate']> {
+        return this.client.reauthenticate()
+    }
+
+    /** 创建自定义登录 Ticket（仅 Node.js 服务端；需客户端提供对应能力） */
+    async createTicket(uid: string, options?: CreateTicketOptions): Promise<string> {
+        const client: unknown = this.client
+        if (typeof client !== 'object' || client === null) {
+            throw new CloudBaseSdkError('AUTH_METHOD_NOT_SUPPORTED', 'auth', '认证客户端不可用，无法调用 createTicket')
+        }
+        const method: unknown = Reflect.get(client, 'createTicket')
+        if (typeof method !== 'function') {
+            throw new CloudBaseSdkError('AUTH_METHOD_NOT_SUPPORTED', 'auth', '当前认证客户端不支持 createTicket')
+        }
+        const result: unknown = await Reflect.apply(method, client, [uid, options])
+        if (typeof result !== 'string') {
+            throw new CloudBaseSdkError('AUTH_TICKET_INVALID', 'auth', 'createTicket 返回结果不是字符串')
+        }
+        return result
     }
 
     /** 绑定 OAuth 身份源 */

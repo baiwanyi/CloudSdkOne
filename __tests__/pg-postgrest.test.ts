@@ -275,3 +275,215 @@ describe('注入防护', () => {
         expect(executor.calls).toHaveLength(0)
     })
 })
+
+describe('PostgREST 契约对齐修复', () => {
+    const relation = {
+        categories: { table: 'categories', foreignKey: 'article_id', referencedColumn: 'id', parentTable: 'articles' },
+    }
+
+    function createCustomExecutor(
+        handler: (text: string, params: readonly unknown[]) => Promise<PgQueryResult>,
+        calls?: RecordedQuery[],
+    ): PgPostgrestExecutor {
+        const stub = {
+            query: async (text: string, params?: readonly unknown[]): Promise<PgQueryResult> => {
+                calls?.push({ text, params: params ?? [] })
+                return handler(text, params ?? [])
+            },
+        }
+        return stub as PgPostgrestExecutor
+    }
+
+    it('is 布尔值生成 IS TRUE / IS FALSE 字面量', async () => {
+        const executor = createExecutor()
+        const db = new PgPostgrest(executor)
+        await db.from('t').select().is('active', true)
+        await db.from('t').select().is('deleted', false)
+        expect(executor.calls[0]?.text).toContain('"active" IS TRUE')
+        expect(executor.calls[0]?.params).toEqual([])
+        expect(executor.calls[1]?.text).toContain('"deleted" IS FALSE')
+    })
+
+    it('or 支持括号列表、not.like 与 is.null', async () => {
+        const executor = createExecutor()
+        const db = new PgPostgrest(executor)
+        await db.from('t').select().or('id.in.(5,6,7), name.not.like.%test%')
+        await db.from('t').select().or("(deleted_at.is.null,status.eq.active)")
+        const first = executor.calls[0]
+        expect(first?.text).toContain('("id" IN ($1, $2, $3) OR NOT ("name" LIKE $4))')
+        expect(first?.params).toEqual(['5', '6', '7', '%test%'])
+        expect(executor.calls[1]?.text).toContain('("deleted_at" IS NULL OR "status" = $1)')
+    })
+
+    it('or 与 filter 支持关联列经 EXISTS 过滤', async () => {
+        const executor = createExecutor()
+        const db = new PgPostgrest(executor, relation)
+        await db.from('articles').select('id, categories(name)').filter('categories.name', 'eq', '技术')
+        await db.from('articles').select('id, categories(name)').or('name.like.%x%', { referencedTable: 'categories' })
+        expect(executor.calls[0]?.text).toContain('EXISTS (SELECT 1 FROM "categories" AS "ex0" WHERE "ex0"."article_id" = "t0"."id" AND "name" = $1)')
+        expect(executor.calls[0]?.params).toEqual(['技术'])
+        expect(executor.calls[1]?.text).toContain('EXISTS (SELECT 1 FROM "categories" AS "ex0"')
+        expect(executor.calls[1]?.params).toEqual(['%x%'])
+    })
+
+    it('嵌入星号生成 to_jsonb 行对象聚合', async () => {
+        const executor = createExecutor()
+        const db = new PgPostgrest(executor, relation)
+        await db.from('articles').select('id, categories(*)')
+        const text = executor.calls[0]?.text ?? ''
+        expect(text).toContain('jsonb_agg(to_jsonb("r0")')
+        expect(text).not.toContain('jsonb_build_object(\'*\', "r0".*)')
+    })
+
+    it('未注入关系时自动从 pg_constraint 加载外键', async () => {
+        const calls: RecordedQuery[] = []
+        const executor = createCustomExecutor(async (text) => {
+            if (text.includes('pg_constraint')) {
+                return {
+                    rows: [{
+                        constraint_name: 'articles_categories_fkey',
+                        child_table: 'categories',
+                        parent_table: 'articles',
+                        child_column: 'article_id',
+                        parent_column: 'id',
+                    }],
+                    rowCount: 1,
+                    command: 'SELECT',
+                    fields: [],
+                    durationMs: 1,
+                }
+            }
+            return { rows: [{ id: 1 }], rowCount: 1, command: 'SELECT', fields: [], durationMs: 1 }
+        }, calls)
+        const response = await new PgPostgrest(executor).from('articles').select('id, categories(name)')
+        expect(response.error).toBeNull()
+        expect(calls[0]?.text).toContain('pg_constraint')
+        expect(calls[1]?.text).toContain('FROM "categories" AS "r0"')
+    })
+
+    it('引用表排序与分页作用在嵌入内部，!inner 同时影响父表排序', async () => {
+        const executor = createExecutor()
+        const db = new PgPostgrest(executor, relation)
+        await db.from('articles')
+            .select('id, categories!inner(name)')
+            .order('name', { referencedTable: 'categories', ascending: false })
+            .limit(2, { referencedTable: 'categories' })
+        const text = executor.calls[0]?.text ?? ''
+        expect(text).toContain('"r0"."name" DESC')
+        expect(text).toContain('LIMIT 2')
+        expect(text).toContain('SELECT "o0"."name" FROM "categories" AS "o0"')
+        expect(text).toContain('ORDER BY (SELECT "o0"."name"')
+    })
+
+    it('order("alias(column)") 解析为嵌入列排序', async () => {
+        const executor = createExecutor()
+        const db = new PgPostgrest(executor, relation)
+        await db.from('articles').select('id, category:categories(name)').order('category(name)', { ascending: true })
+        const text = executor.calls[0]?.text ?? ''
+        expect(text).toContain('jsonb_agg(jsonb_build_object(\'name\', "r0"."name") ORDER BY "r0"."name" ASC)')
+    })
+
+    it('rpc 标量、JSON 返回直接解包，表返回保持数组', async () => {
+        const scalarRows = createExecutor([{ add_numbers: 3 }])
+        expect((await new PgPostgrest(scalarRows).rpc('add_numbers', { a: 1, b: 2 })).data).toBe(3)
+
+        const jsonRows = createExecutor([{ get_article_stats: { total: 15, latest: '2026-04-01T00:00:00Z' } }])
+        expect((await new PgPostgrest(jsonRows).rpc('get_article_stats')).data)
+            .toEqual({ total: 15, latest: '2026-04-01T00:00:00Z' })
+
+        const tableRows = createExecutor([{ id: 1, title: '云开发' }])
+        expect((await new PgPostgrest(tableRows).rpc('search_articles', { keyword: '云开发' })).data)
+            .toEqual([{ id: 1, title: '云开发' }])
+    })
+
+    it('upsert 未传 onConflict 时按表主键冲突更新', async () => {
+        const calls: RecordedQuery[] = []
+        const executor = createCustomExecutor(async (text) => {
+            if (text.includes('pg_index')) {
+                return {
+                    rows: [{ column_name: 'id' }],
+                    rowCount: 1,
+                    command: 'SELECT',
+                    fields: [],
+                    durationMs: 1,
+                }
+            }
+            return { rows: [], rowCount: 1, command: 'INSERT', fields: [], durationMs: 1 }
+        }, calls)
+        const response = await new PgPostgrest(executor).from('articles').upsert({ id: 1, title: 't' })
+        expect(response.error).toBeNull()
+        expect(calls[0]?.text).toContain('pg_index')
+        expect(calls[0]?.params).toEqual(['articles'])
+        expect(calls[1]?.text).toContain('ON CONFLICT ("id") DO UPDATE SET')
+    })
+
+    it('upsert 无法确定冲突列时返回错误', async () => {
+        const executor = createExecutor([])
+        const response = await new PgPostgrest(executor).from('articles').upsert({ title: 't' })
+        expect(response.error?.message).toContain('onConflict')
+    })
+
+    it('ignoreDuplicates 与 onConflict 同时指定时保留冲突列', async () => {
+        const executor = createExecutor()
+        await new PgPostgrest(executor).from('articles').upsert({ id: 1 }, { ignoreDuplicates: true, onConflict: 'id' })
+        expect(executor.calls[0]?.text).toContain('ON CONFLICT ("id") DO NOTHING')
+    })
+
+    it('insert 多行缺失列使用 DEFAULT 而非 NULL', async () => {
+        const executor = createExecutor()
+        await new PgPostgrest(executor).from('articles').insert([{ title: 'a' }, { title: 'b', views: 1 }])
+        expect(executor.calls[0]?.text).toContain('VALUES ($1, DEFAULT), ($2, $3)')
+        expect(executor.calls[0]?.params).toEqual(['a', 'b', 1])
+    })
+
+    it('update/delete 无过滤器时返回错误且不执行 SQL', async () => {
+        const executor = createExecutor()
+        const db = new PgPostgrest(executor)
+        const updateResponse = await db.from('articles').update({ title: 'x' })
+        const deleteResponse = await db.from('articles').delete()
+        expect(updateResponse.error?.message).toContain('过滤器')
+        expect(deleteResponse.error?.message).toContain('过滤器')
+        expect(executor.calls).toHaveLength(0)
+    })
+
+    it('底层错误保留 details/hint', async () => {
+        const executor = createCustomExecutor(async () => {
+            throw { code: '23505', message: 'duplicate key', details: 'Key (id)=(1)', hint: 'use upsert' }
+        })
+        const response = await new PgPostgrest(executor).from('t').select()
+        expect(response.error).toEqual({
+            code: '23505',
+            message: 'duplicate key',
+            details: 'Key (id)=(1)',
+            hint: 'use upsert',
+        })
+    })
+
+    it('count exact 带 !inner 时计数查询包含 EXISTS 条件', async () => {
+        const executor = createExecutor([{ count: 2 }])
+        const db = new PgPostgrest(executor, relation)
+        await db.from('articles').select('id, categories!inner(name)', { count: 'exact' })
+        const countCall = executor.calls.find((call) => call.text.includes('count(*) AS "count"'))
+        expect(countCall?.text).toContain('EXISTS (SELECT 1 FROM "categories"')
+    })
+
+    it('abortSignal 中止运行中的查询', async () => {
+        let release: (() => void) | undefined
+        const executor = createCustomExecutor(async () => new Promise((resolve) => {
+            release = () => resolve({ rows: [], rowCount: 0, command: 'SELECT', fields: [], durationMs: 1 })
+        }))
+        const controller = new AbortController()
+        const pending = new PgPostgrest(executor).from('t').select().abortSignal(controller.signal)
+        controller.abort()
+        const response = await pending
+        expect(response.error?.message).toContain('中止')
+        release?.()
+    })
+
+    it('覆盖写操作带 select 与 count 时回传 rowCount', async () => {
+        const executor = createExecutor([{ id: 1 }], 1)
+        const response = await new PgPostgrest(executor).from('t').insert({ title: 'x' }, { count: 'exact' }).select('id')
+        expect(response.count).toBe(1)
+        expect(response.data).toEqual([{ id: 1 }])
+    })
+})

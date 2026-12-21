@@ -38,8 +38,7 @@ export interface NormalizedFunctionResponse<T = unknown> {
 export function normalizeFunctionResponse<T = unknown>(response: ICallFunctionResponse<T>): NormalizedFunctionResponse<T> {
     const requestId = typeof response.requestId === 'string' ? response.requestId : ''
     const result = response.result
-    const succeeded = response.hasResult === true
-        || (response.hasResult !== false && result !== null && result !== undefined)
+    const succeeded = 'result' in response
     if (succeeded) {
         return { requestId, result: result ?? null, code: null, message: null }
     }

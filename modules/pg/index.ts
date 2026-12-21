@@ -25,11 +25,14 @@ export {
     resolveOperator,
 } from './postgrest'
 export type {
+    PgEmbedModifier,
+    PgEmbedOrder,
     PgFilterContextImpl,
     PgFilterChunk,
     PgFilterSpec,
     PgMutationOptions,
     PgOrderOptions,
+    PgOverrideTypesOptions,
     PgPostgrestCountMode,
     PgPostgrestError,
     PgPostgrestExecutor,
@@ -40,6 +43,7 @@ export type {
     PgPostgrestTable,
     PgPostgrestThenable,
     PgReferencedOptions,
+    PgRelationLoader,
     PgRpcOptions,
     PgSelectField,
     PgSelectNode,

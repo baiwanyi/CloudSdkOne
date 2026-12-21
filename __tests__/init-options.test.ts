@@ -18,7 +18,7 @@ const storage: MemoryStorage = {
 }
 
 describe('buildInitOptions', () => {
-    it('映射环境、密钥与接入模式并给出默认认证行为', () => {
+    it('映射环境、密钥与接入模式并给出官方默认认证行为', () => {
         const options = buildInitOptions({
             env: 'env-1', secretId: 'id', secretKey: 'key', sessionToken: 'token',
             region: 'ap-gz', timeout: 1000, accessKey: 'ak',
@@ -32,10 +32,42 @@ describe('buildInitOptions', () => {
             timeout: 1000,
             accessKey: 'ak',
             endPointMode: 'GATEWAY',
-            persistence: 'none',
+            persistence: 'local',
             auth: { detectSessionInUrl: true },
         })
         expect(options['storage']).toBe(storage)
+    })
+
+    it('Node 云函数环境可省略 env，不向 init 注入空 env', () => {
+        const options = buildInitOptions({}, storage)
+        expect(options).not.toHaveProperty('env')
+        expect(options['persistence']).toBe('local')
+    })
+
+    it('透传 debug、useWxCloud 与认证字段', () => {
+        const options = buildInitOptions({
+            env: 'env-1',
+            debug: true,
+            useWxCloud: true,
+            persistence: 'session',
+            auth: {
+                detectSessionInUrl: () => false,
+                persistSession: false,
+                autoRefreshToken: false,
+                flowType: 'pkce',
+                emitEvent: false,
+            },
+        }, storage)
+        expect(options['debug']).toBe(true)
+        expect(options['useWxCloud']).toBe(true)
+        expect(options['persistence']).toBe('session')
+        expect(options['auth']).toEqual({
+            detectSessionInUrl: expect.any(Function),
+            persistSession: false,
+            autoRefreshToken: false,
+            flowType: 'pkce',
+            emitEvent: false,
+        })
     })
 
     it('把自定义登录私钥映射为官方 snake_case', () => {
@@ -56,15 +88,15 @@ describe('buildInitOptions', () => {
     it('认证配置可覆盖默认值并透传 GoTrue 扩展参数', () => {
         const options = buildInitOptions({
             env: 'env-1',
+            persistence: 'session',
             auth: {
-                persistence: 'local',
                 detectSessionInUrl: false,
                 autoRefreshToken: false,
                 flowType: 'pkce',
                 emitEvent: false,
             },
         }, storage)
-        expect(options['persistence']).toBe('local')
+        expect(options['persistence']).toBe('session')
         expect(options['auth']).toEqual({
             detectSessionInUrl: false,
             autoRefreshToken: false,

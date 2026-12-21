@@ -1,7 +1,7 @@
 /**
  * 存储上传策略测试：覆盖路径穿越、大小、MIME、扩展名白名单与签名有效期边界。
  * 复用约定：仅验证 adapters/storage 的纯函数，不依赖云存储服务或网络。
- * 关键约束：非法路径必须在调用官方上传接口前被拒绝，有效期不得超过 900 秒。
+ * 关键约束：非法路径必须在调用官方上传接口前被拒绝；未显式提供上限时不施加全局有效期上限。
  */
 import { describe, expect, it, vi } from 'vitest'
 import { validatePresignExpiry, validateUploadPolicy } from '../adapters/storage'
@@ -87,8 +87,9 @@ describe('validatePresignExpiry', () => {
         expect(validatePresignExpiry(60.9)).toBe(60)
     })
 
-    it('钳制到配置上限与全局 900 秒', () => {
-        expect(validatePresignExpiry(1000)).toBe(900)
+    it('未显式提供上限时保留请求值，不再全局限制 900 秒', () => {
+        expect(validatePresignExpiry(1000)).toBe(1000)
+        expect(validatePresignExpiry(3600)).toBe(3600)
         expect(validatePresignExpiry(1000, 100)).toBe(100)
     })
 

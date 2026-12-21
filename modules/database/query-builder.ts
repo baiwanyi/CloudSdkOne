@@ -1,20 +1,17 @@
 /**
  * 查询构建器：封装 where/orderBy/limit/skip/field 链式调用与读写执行。
- * 复用约定：参数校验统一走 guard，读写经 operations 归一；watch 复用实时监听工厂。
- * 关键约束：写操作不自动重试；聚合阶段经独立 AggregatePipeline 构造。
+ * 复用约定：参数校验统一走 guard，读写经 operations 归一；聚合阶段经独立 AggregatePipeline 构造。
+ * 关键约束：写操作不自动重试；官方已废弃的 watch() 不在本门面提供。
  */
 import { AggregatePipeline } from './aggregate-pipeline'
 import { call, toChain } from './chain'
 import { sanitizeLimit, sanitizeSkip, validateFilter, validateOrderBy, validateProjection, validateWriteData } from './guard'
-import { createRealtimeListener } from './listener'
 import { executeRead, executeWrite, toCountResult, toGetResult, toRemoveResult, toUpdateResult } from './operations'
 import type {
     CountResult,
     GetResult,
     OrderByDirection,
     QueryCondition,
-    RealtimeListener,
-    RealtimeWatchOptions,
     RemoveResult,
     UpdateResult,
 } from '../../types'
@@ -79,11 +76,6 @@ export class QueryBuilder {
     /** 统计匹配文档数 */
     async count(): Promise<CountResult> {
         return toCountResult(await executeRead(this.chain, 'count'))
-    }
-
-    /** 实时监听数据变化 */
-    watch<T = Record<string, unknown>>(options: RealtimeWatchOptions<T>): RealtimeListener {
-        return createRealtimeListener(this.chain, options)
     }
 
     /** 获取聚合管道 */

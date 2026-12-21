@@ -109,6 +109,11 @@ export type PgSimpleFilterOperator =
     | 'rangeGt' | 'rangeGte' | 'rangeLt' | 'rangeLte' | 'rangeAdjacent'
     | 'match'
 
+/** overrideTypes 选项：merge=false 时完全替换类型 */
+export interface PgOverrideTypesOptions {
+    readonly merge?: boolean
+}
+
 /** 可等待的查询接口：await 时执行并归一化 { data, error } */
 export interface PgPostgrestThenable<T> extends PromiseLike<PgPostgrestResponse<T>> {
     /** 单条返回：零行或多行时报错 */
@@ -148,5 +153,5 @@ export interface PgPostgrestQuery<T> extends PgPostgrestThenable<T> {
     limit(count: number, options?: PgReferencedOptions): PgPostgrestQuery<T>
     range(from: number, to: number, options?: PgReferencedOptions): PgPostgrestQuery<T>
     abortSignal(signal: AbortSignal): PgPostgrestQuery<T>
-    overrideTypes<TNext>(): PgPostgrestQuery<TNext>
+    overrideTypes<TNext, Options extends PgOverrideTypesOptions = PgOverrideTypesOptions>(): PgPostgrestQuery<TNext>
 }

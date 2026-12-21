@@ -11,7 +11,7 @@ import { buildInitOptions } from './init-options'
 import { createInstanceCache, type InstanceCache } from './instance-cache'
 import { clearAllMemoryStorage, createMemoryStorage } from './memory-storage'
 import { toSdkContext } from './wechat-context'
-import type { CloudBaseConfig, ICallFunctionResponse, ITemplateNotifyReq, ParseContextResult, Result } from '../types'
+import type { CloudBaseConfig, DatabaseConfig, ICallFunctionResponse, ISendTemplateNotificationResult, ITemplateNotifyReq, ParseContextResult, Result } from '../types'
 
 /** 底层 SDK 应用实例类型：v4 已声明 storage 入口，直接复用官方类型 */
 export type SdkApp = ReturnType<typeof cloudbase.init>
@@ -20,14 +20,13 @@ export type SdkAuth = ReturnType<SdkApp['auth']>
 /** 底层数据库实例类型 */
 export type SdkDatabase = ReturnType<SdkApp['database']>
 
-/** 把官方非泛型响应收窄为带结果类型的 V4 响应视图 */
+/** 把官方非泛型响应收窄为带结果类型的 V4 响应视图（仅保留官方字段） */
 function toFunctionResponse<T>(response: cloudbase.functions.ICallFunctionResponse): ICallFunctionResponse<T> {
     return {
-        requestId: response.requestId,
-        result: response.result,
-        code: 'code' in response ? response.code : undefined,
-        message: 'message' in response ? response.message : undefined,
-        hasResult: 'result' in response,
+        ...(response.requestId === undefined ? {} : { requestId: response.requestId }),
+        result: response.result as T | undefined,
+        ...(response.code === undefined ? {} : { code: response.code }),
+        ...(response.message === undefined ? {} : { message: response.message }),
     }
 }
 
@@ -58,14 +57,10 @@ export class CloudBaseApp {
 
     /**
      * 获取或创建实例。
-     * @param config 初始化配置（env 必填）
+     * @param config 初始化配置（Node.js 云函数环境下 env 可省略）
      * @returns CloudBaseApp 实例
-     * @throws 当 env 为空时抛出 Error
      */
     static getInstance(config: CloudBaseConfig): CloudBaseApp {
-        if (!config.env) {
-            throw new Error('CloudBase 环境 ID (env) 不能为空')
-        }
         const cache = getCache()
         const key = cache.buildKey(config)
         const cached = cache.get(key)
@@ -83,7 +78,7 @@ export class CloudBaseApp {
 
     /** 初始化底层 v4 SDK（同步） */
     private initApp(): void {
-        this.app = cloudbase.init(buildInitOptions(this.config, createMemoryStorage(this.config.env)))
+        this.app = cloudbase.init(buildInitOptions(this.config, createMemoryStorage(this.config.env ?? '')))
     }
 
     /** 获取底层 SDK 应用实例（同步） */
@@ -152,15 +147,14 @@ export class CloudBaseApp {
         }
         try {
             const response = await this.raw.callFunction({ ...sanitized, name }, callback)
-            const typed = toFunctionResponse<T>(response)
-            const normalized = normalizeFunctionResponse(typed)
+            const normalized = normalizeFunctionResponse<T>(response)
             if (normalized.code === null) {
-                return { data: typed, error: null }
+                return { data: toFunctionResponse<T>(response), error: null }
             }
             return {
                 data: null,
                 error: new CloudBaseSdkError(normalized.code, 'functions', normalized.message ?? '云函数执行失败', {
-                    requestId: normalized.requestId,
+                    requestId: normalized.requestId === '' ? undefined : normalized.requestId,
                 }),
             }
         } catch (error) {
@@ -168,17 +162,17 @@ export class CloudBaseApp {
         }
     }
 
-    /** 发送模板消息通知（Node 端），透传官方结果 */
+    /** 发送模板消息通知（Node 端），返回官方 `{ result, requestId }` */
     async sendTemplateNotification(
         params: ITemplateNotifyReq,
         opts?: { timeout?: number },
-    ): Promise<ICallFunctionResponse> {
+    ): Promise<ISendTemplateNotificationResult> {
         return this.raw.sendTemplateNotification(params, opts)
     }
 
-    /** 获取数据库实例：项目内应优先使用 DatabaseService，此处供扩展能力使用 */
-    getDatabase(): SdkDatabase {
-        return this.raw.database()
+    /** 获取数据库实例：配置可选，不传时由 SDK 使用默认实例与默认库 */
+    getDatabase(config?: DatabaseConfig): SdkDatabase {
+        return config === undefined ? this.raw.database() : this.raw.database(config)
     }
 
     /** 获取存储桶入口：v4 类型未声明 storage，由 SdkApp 端口补充，供 BucketStorageService 使用 */

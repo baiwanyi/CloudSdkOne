@@ -70,21 +70,26 @@ export function createInstanceCache<T>(maxEntries: number, onEvict: (value: T) =
     function buildKey(config: CloudBaseConfig): string {
         const fingerprint = createHash('sha256')
             .update(JSON.stringify({
-                env: config.env,
+                env: config.env ?? '',
                 secretId: config.secretId ?? '',
                 secretKey: config.secretKey ?? '',
                 sessionToken: config.sessionToken ?? '',
                 accessKey: config.accessKey ?? '',
                 region: config.region ?? '',
                 endPointMode: config.endPointMode ?? '',
+                authMode: config.authMode ?? '',
+                throw: config.throw ?? null,
                 timeout: config.timeout ?? 0,
                 lang: config.lang ?? '',
+                persistence: config.persistence ?? '',
+                debug: config.debug ?? false,
+                useWxCloud: config.useWxCloud ?? false,
                 auth: config.auth ?? {},
                 credentials: config.credentials ?? {},
                 context: serializeContext(config.context ?? {}),
             }))
             .digest('hex')
-        return `env:${config.env}:${fingerprint}`
+        return `env:${config.env ?? ''}:${fingerprint}`
     }
 
     return {

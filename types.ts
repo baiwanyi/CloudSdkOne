@@ -10,25 +10,37 @@ import type { AuthMode, Result, SafeResult } from '@cloudbase/js-sdk/types'
 // ── 官方 v4 类型转出：主包命名空间 ──
 
 export type ICloudbaseConfig = cloudbase.ICloudbaseConfig
-export type ICloudbaseUploadFileParams = cloudbase.storage.ICloudbaseUploadFileParams
-export type ICloudbaseUploadFileResult = cloudbase.storage.ICloudbaseUploadFileResult
-export type ICloudbaseDownloadFileParams = cloudbase.storage.ICloudbaseDownloadFileParams
-export type ICloudbaseDownloadFileResult = cloudbase.storage.ICloudbaseDownloadFileResult
-export type ICloudbaseDeleteFileParams = cloudbase.storage.ICloudbaseDeleteFileParams
-export type ICloudbaseDeleteFileResult = cloudbase.storage.ICloudbaseDeleteFileResult
-export type ICloudbaseGetTempFileURLParams = cloudbase.storage.ICloudbaseGetTempFileURLParams
-export type ICloudbaseGetTempFileURLResult = cloudbase.storage.ICloudbaseGetTempFileURLResult
 export type ICallFunctionOptions = cloudbase.functions.ICallFunctionOptions
 /** 模板通知请求参数（Node 端） */
 export type ITemplateNotifyReq = cloudbase.ITemplateNotifyReq
+/** 文档数据库实例配置：对齐官方 app.database({ instance, database }) */
+export interface DatabaseConfig {
+    /** 实例 ID，省略时使用默认实例 */
+    instance?: string
+    /** 数据库名，省略时使用默认数据库 */
+    database?: string
+}
+
+/** 自定义登录票据创建选项（Node.js 服务端） */
+export interface CreateTicketOptions {
+    /** 刷新间隔（毫秒），默认 3600000 */
+    refresh?: number
+    /** 过期时间戳（毫秒），默认 7 天后 */
+    expire?: number
+}
+
+/** 模板通知响应：对齐官方文档 `{ result, requestId }` 输出 */
+export interface ISendTemplateNotificationResult {
+    result?: unknown
+    requestId?: string
+}
+
 /** 云函数调用响应：对齐 V4 的 { requestId, result, code, message } 形状 */
 export interface ICallFunctionResponse<T = unknown> {
     requestId?: string
     result?: T
     code?: string
     message?: string
-    /** 官方是否返回 result 键：2xx 成功分支恒带该键，失败分支不带，用于区分 result 为 null 的成功 */
-    hasResult?: boolean
 }
 export type { AuthMode, Result, SafeResult }
 
@@ -53,8 +65,8 @@ export type RealtimeCapability = ReturnType<cloudbase.app.App['realtime']>
 
 /** CloudBase 初始化配置：字段集保持框架公开契约，映射由 core/init-options 负责 */
 export interface CloudBaseConfig {
-    /** 环境 ID（必填） */
-    env: string
+    /** 环境 ID；Node.js 云函数环境下可不传，由 SDK 自动使用当前环境 */
+    env?: string
     /** Publishable Key，前端免密访问使用 */
     accessKey?: string
     /** 腾讯云 SecretId，服务端使用 */
@@ -75,10 +87,17 @@ export interface CloudBaseConfig {
     timeout?: number
     /** 错误信息语言 */
     lang?: 'zh-CN' | 'en-US'
+    /** 登录态存储位置，默认 local（对齐官方通用参数） */
+    persistence?: 'local' | 'session' | 'none'
+    /** 是否打开调试日志（含 GoTrue 调试日志） */
+    debug?: boolean
+    /** 微信小程序 signInWithOpenId / signInWithPhoneAuth 是否经微信云开发发送请求 */
+    useWxCloud?: boolean
     /** 认证行为配置（对齐官方 GoTrue 初始化参数） */
     auth?: {
-        detectSessionInUrl?: boolean
-        persistence?: 'local' | 'session' | 'none'
+        detectSessionInUrl?: boolean | ((url: URL, params: Record<string, string>) => boolean)
+        /** 是否把登录态写入本地存储，显式设置后优先于 persistence */
+        persistSession?: boolean
         /** 是否自动刷新令牌，默认 true */
         autoRefreshToken?: boolean
         /** OAuth 流程类型：implicit（默认）或 pkce */
@@ -249,39 +268,6 @@ export type AggregateStage =
     | 'limit' | 'skip' | 'lookup' | 'unwind'
     | 'addFields' | 'replaceRoot' | 'count' | 'geoNear'
     | 'bucket' | 'bucketAuto' | 'sample' | 'sortByCount'
-
-// ── 实时数据推送（DatabaseService 监听契约） ──
-
-/** 单条变更详情：对齐官方 ISingleDBEvent */
-export interface RealtimeDocChange<T = Record<string, unknown>> {
-    type: string
-    doc: T
-    oldDoc?: T
-    id?: string
-    dataType?: string
-    updatedFields?: Record<string, unknown>
-    removedFields?: string[]
-}
-
-/** 实时变更载荷：对齐官方 ISnapshot（id/docs/docChanges/type） */
-export interface RealtimeChange<T = Record<string, unknown>> {
-    id?: number
-    docs: T[]
-    docChanges?: Array<RealtimeDocChange<T>>
-    dataType?: string
-    type?: string
-}
-
-/** 实时监听选项 */
-export interface RealtimeWatchOptions<T = Record<string, unknown>> {
-    onChange: (change: RealtimeChange<T>) => void
-    onError?: (error: unknown) => void
-}
-
-/** 实时监听器契约 */
-export interface RealtimeListener {
-    close: () => void
-}
 
 // ── 存储上传策略（validateUploadPolicy 的契约） ──
 

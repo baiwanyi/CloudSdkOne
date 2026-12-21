@@ -1,8 +1,8 @@
 /**
  * 云函数 V4 对齐测试：覆盖响应四字段归一、选项白名单过滤与 callFunctionV4 的 Result 包装。
  * 复用约定：纯函数直接验证；callFunctionV4 通过 vi.mock 注入官方 app 桩，不触发真实网络调用。
- * 关键约束：含 result 即判成功（即使同带 code），缺失 result 时以 code/message 标记失败；
- * callback 等本地选项不得进入官方 callFunction 入参，但须作为第二参数原样透传。
+ * 关键约束：响应含 result 键即判成功（即使同带 code），缺失 result 时以 code/message 标记失败；
+ * callback 等本地选项不得进入官方 callFunction 入参，但须作为第二参数原样透传；响应不附加非官方字段。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { normalizeFunctionResponse, sanitizeFunctionOptions } from '../adapters/functions'
@@ -29,7 +29,7 @@ function createApp(): CloudBaseApp {
 }
 
 describe('V4 云函数响应归一', () => {
-    it('带 result 即判成功，忽略同时出现的 code/message', () => {
+    it('带 result 键即判成功，忽略同时出现的 code/message', () => {
         const normalized = normalizeFunctionResponse({
             requestId: 'req-1',
             result: { ok: true },
@@ -39,7 +39,7 @@ describe('V4 云函数响应归一', () => {
         expect(normalized).toEqual({ requestId: 'req-1', result: { ok: true }, code: null, message: null })
     })
 
-    it('缺失 result 且带 code/message 判为失败', () => {
+    it('缺失 result 键且带 code/message 判为失败', () => {
         const normalized = normalizeFunctionResponse({
             requestId: 'req-2',
             code: 'FUNCTION_FAILED',
@@ -53,16 +53,15 @@ describe('V4 云函数响应归一', () => {
         })
     })
 
-    it('缺失 result 且无任何错误字段时回退默认失败码', () => {
+    it('缺失 result 键且无任何错误字段时回退默认失败码', () => {
         const normalized = normalizeFunctionResponse({})
         expect(normalized).toEqual({ requestId: '', result: null, code: 'FUNCTION_FAILED', message: null })
     })
 
-    it('2xx 成功但 result 为 null 时仍判成功（hasResult 标记）', () => {
+    it('2xx 成功但 result 为 null 时仍判成功', () => {
         const normalized = normalizeFunctionResponse({
             requestId: 'req-null',
             result: null,
-            hasResult: true,
         })
         expect(normalized).toEqual({ requestId: 'req-null', result: null, code: null, message: null })
     })
@@ -71,25 +70,8 @@ describe('V4 云函数响应归一', () => {
         const normalized = normalizeFunctionResponse({
             requestId: 'req-undef',
             result: undefined,
-            hasResult: true,
         })
         expect(normalized).toEqual({ requestId: 'req-undef', result: null, code: null, message: null })
-    })
-
-    it('失败分支显式 hasResult=false 时即使带 result 也判失败', () => {
-        const normalized = normalizeFunctionResponse({
-            requestId: 'req-fail',
-            result: { stale: true },
-            code: 'FUNCTION_FAILED',
-            message: '失败',
-            hasResult: false,
-        })
-        expect(normalized).toEqual({
-            requestId: 'req-fail',
-            result: null,
-            code: 'FUNCTION_FAILED',
-            message: '失败',
-        })
     })
 })
 
@@ -119,7 +101,7 @@ describe('V4 云函数选项白名单', () => {
 })
 
 describe('callFunctionV4 的 Result 包装', () => {
-    it('成功时返回 data 与 null error，并保留 hasResult 标记', async () => {
+    it('成功时返回官方四字段与 null error，不附加非官方标记', async () => {
         callFunctionMock.mockResolvedValue({ requestId: 'req-1', result: { n: 1 } })
 
         const result = await createApp().callFunctionV4<{ n: number }>({ name: 'fn', data: { a: 1 } })
@@ -128,10 +110,8 @@ describe('callFunctionV4 的 Result 包装', () => {
         expect(result.data).toEqual({
             requestId: 'req-1',
             result: { n: 1 },
-            code: undefined,
-            message: undefined,
-            hasResult: true,
         })
+        expect(result.data).not.toHaveProperty('hasResult')
         expect(callFunctionMock).toHaveBeenCalledWith({ name: 'fn', data: { a: 1 } }, undefined)
     })
 
@@ -141,7 +121,6 @@ describe('callFunctionV4 的 Result 包装', () => {
         const result = await createApp().callFunctionV4({ name: 'fn' })
 
         expect(result.error).toBeNull()
-        expect(result.data?.hasResult).toBe(true)
         expect(result.data?.result).toBeNull()
     })
 

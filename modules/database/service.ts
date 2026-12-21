@@ -1,13 +1,15 @@
 /**
  * 数据库服务门面：持有底层 database 实例，提供集合入口、操作符工厂与事务入口。
  * 复用约定：链式句柄经独立文件实现，本文件只做实例持有与顶层能力分发。
- * 关键约束：写操作不自动重试；事务上下文仅在回调内有效；参数校验统一走 guard。
+ * 关键约束：写操作不自动重试；事务上下文仅在回调内有效；参数校验统一走 guard；
+ * 官方已废弃的 collection.watch() 需额外安装 @cloudbase/realtime 并注册，本包不封装该能力。
  */
 import { call, toChain } from './chain'
 import { CollectionHandle } from './collection-handle'
 import { validateCollectionName } from './guard'
 import { TransactionScope } from './transaction-scope'
 import type { CloudBaseApp } from '../../core'
+import type { DatabaseConfig } from '../../types'
 import type {
     GeoIntersectsOptions, GeoNearOptions, GeoWithinOptions,
     QueryOperator, TransactionOptions, UpdateOperator,
@@ -21,16 +23,21 @@ const MAX_REGEXP_PATTERN_LENGTH = 512
 /** 数据库服务门面 */
 export class DatabaseService {
     private readonly app: CloudBaseApp
+    private readonly config: DatabaseConfig | undefined
     private databaseChain: Chain | null = null
 
-    constructor(app: CloudBaseApp) {
+    constructor(app: CloudBaseApp, config?: DatabaseConfig) {
         this.app = app
+        this.config = config
     }
 
-    /** 获取底层数据库实例，惰性缓存避免重复构造 */
+    /** 获取底层数据库实例，惰性缓存避免重复构造；配置在首次访问时传给官方 database(config) */
     get raw(): Chain {
         if (this.databaseChain === null) {
-            this.databaseChain = toChain(this.app.raw.database(), 'database')
+            const database = this.config === undefined
+                ? this.app.raw.database()
+                : this.app.raw.database(this.config)
+            this.databaseChain = toChain(database, 'database')
         }
         return this.databaseChain
     }
@@ -83,9 +90,9 @@ export class DatabaseService {
         return Reflect.apply(fn, command, args)
     }
 
-    /** 获取正则操作符 */
-    regexp(pattern: string, options?: string): unknown {
-        if (typeof pattern !== 'string' || pattern.length === 0 || pattern.length > MAX_REGEXP_PATTERN_LENGTH) {
+    /** 获取正则操作符：对齐官方 db.RegExp({ regexp, options }) 入参 */
+    regexp(params: { regexp: string; options?: string }): unknown {
+        if (!isRecord(params) || typeof params.regexp !== 'string' || params.regexp.length === 0 || params.regexp.length > MAX_REGEXP_PATTERN_LENGTH) {
             throw new CloudBaseSdkError(
                 'DB_REGEXP_INVALID', 'database',
                 `正则表达式长度必须在 1-${String(MAX_REGEXP_PATTERN_LENGTH)} 之间`,
@@ -96,17 +103,18 @@ export class DatabaseService {
         if (!isFunction(regexp)) {
             throw new CloudBaseSdkError('DB_REGEXP_UNAVAILABLE', 'database', '当前 SDK 不支持 RegExp 操作符')
         }
-        return Reflect.apply(regexp, raw, [{ regexp: pattern, ...(options ? { options } : {}) }])
+        const options = params.options
+        return Reflect.apply(regexp, raw, [{ regexp: params.regexp, ...(options ? { options } : {}) }])
     }
 
-    /** 获取服务端时间操作符 */
-    serverDate(offset?: number): unknown {
+    /** 获取服务端时间操作符：对齐官方 db.serverDate(options?: { offset?: number }) 入参 */
+    serverDate(options?: { offset?: number }): unknown {
         const raw = this.raw
         const serverDate = raw['serverDate']
         if (!isFunction(serverDate)) {
             throw new CloudBaseSdkError('DB_SERVERDATE_UNAVAILABLE', 'database', '当前 SDK 不支持 serverDate 操作符')
         }
-        return Reflect.apply(serverDate, raw, [offset === undefined ? undefined : { offset }])
+        return Reflect.apply(serverDate, raw, [options])
     }
 
     /** 获取官方 Geo 构造器（Point/LineString/Polygon/MultiPoint/MultiLineString/MultiPolygon） */

@@ -1,22 +1,19 @@
 /**
- * 云存储 Bucket 门面：基于官方 app.storage.from(bucket) 的完整对象与 Bucket 管理能力。
- * 复用约定：所有对象方法参数与返回值沿用官方 { data, error } 契约，不重复归一错误；
- * 归属前缀校验在 path.ts 收口，服务端 RLS 与 storage.objects 策略是最终权限边界。
- * 关键约束：对象路径必须位于调用方声明的归属前缀内（防跨租户访问）；列举按游标分页并限制总量；
- * Bucket 管理方法直接透传官方，不做归属校验。
+ * 云存储 Bucket 门面：基于官方 app.storage.from(bucket) 提供对象与 Bucket 管理能力。
+ * 复用约定：对象方法参数与返回值沿用官方 { data, error } 契约与签名，不重复归一错误；
+ * 可选构造配置 prefix 用于归属前缀校验，权限最终由 storage.objects 的 RLS 裁决。
+ * 关键约束：配置 prefix 后对象路径必须位于调用方声明的归属前缀内（防跨租户访问）；
+ * 同一 Bucket 的官方客户端实例被缓存，使 throwOnError/setHeader 配置对后续调用持续生效；
+ * 列举按游标分页并限制总量，签名有效期不做额外硬性钳制。
  */
-import { assertPathInPrefix, normalizePrefix } from './path'
-import type {
-    BucketFileApi, BucketResult, Bucket, DownloadOptions, DestinationOptions,
-    FetchParameters, BucketFileBody, FileOptions, FullObject, ListObjectsResponse,
-    ObjectInfo, PublicUrlOptions, SignedUrlOptions, UploadResult,
-} from './types'
+import { CloudBaseSdkError } from '../../core'
+import { assertObjectPath, assertPathInPrefix, normalizePrefix } from './path'
 import type { CloudBaseApp } from '../../core'
+import type {
+    BucketFileApi, BucketFileBody, DownloadOptions, DestinationOptions,
+    FetchParameters, FileOptions, PublicUrlOptions, SignedUrlOptions,
+} from './types'
 
-/** 默认签名 URL 有效期下限（秒）：5 分钟 */
-const DEFAULT_MIN_SIGNED_URL_SECONDS = 300
-/** 默认签名 URL 有效期上限（秒）：15 分钟 */
-const DEFAULT_MAX_SIGNED_URL_SECONDS = 900
 /** 默认单次列举条数上限 */
 const DEFAULT_LIST_MAX_OBJECTS = 1_000
 /** 默认每页列举条数 */
@@ -31,26 +28,8 @@ export interface BucketStorageApp {
 export interface BucketStorageServiceOptions {
     /** 目标桶 ID（Neo 环境 bucket） */
     readonly bucket: string
-    /** 签名 URL 有效期下限（秒），默认 300 */
-    readonly minSignedUrlSeconds?: number
-    /** 签名 URL 有效期上限（秒），默认 900 */
-    readonly maxSignedUrlSeconds?: number
-}
-
-/** 路径归属范围：对象路径必须位于 prefix 目录下 */
-export interface StoragePathScope {
-    readonly prefix: string
-}
-
-/** 单对象签名 URL 选项 */
-export interface BucketSignedUrlOptions extends StoragePathScope {
-    readonly expiresIn?: number
-    readonly download?: string | boolean
-}
-
-/** 批量签名 URL 选项 */
-export interface BucketBatchSignedUrlOptions extends StoragePathScope {
-    readonly expiresIn?: number
+    /** 归属前缀（可选）：配置后所有对象路径必须位于该前缀目录下 */
+    readonly prefix?: string
 }
 
 /** 列举选项 */
@@ -93,132 +72,120 @@ function readPositiveInteger(value: unknown, fallback: number, label: string): n
 export class BucketStorageService {
     private readonly app: BucketStorageApp
     private readonly bucket: string
-    private readonly minSignedUrlSeconds: number
-    private readonly maxSignedUrlSeconds: number
+    private readonly prefix: string | undefined
+    private fileClient: BucketFileApi | null = null
 
     constructor(app: BucketStorageApp, options: BucketStorageServiceOptions) {
         this.app = app
         this.bucket = options.bucket
-        const min = options.minSignedUrlSeconds ?? DEFAULT_MIN_SIGNED_URL_SECONDS
-        const max = options.maxSignedUrlSeconds ?? DEFAULT_MAX_SIGNED_URL_SECONDS
-        if (!Number.isInteger(min) || !Number.isInteger(max) || min <= 0 || max < min) {
-            throw new TypeError('签名 URL 有效期范围不合法')
-        }
-        this.minSignedUrlSeconds = min
-        this.maxSignedUrlSeconds = max
+        this.prefix = options.prefix === undefined ? undefined : normalizePrefix(options.prefix)
     }
 
-    /** 取官方 Bucket 对象客户端 */
+    /** 取官方 Bucket 对象客户端（缓存同一实例，保证 throwOnError/setHeader 生效） */
     private files(): BucketFileApi {
-        return this.app.raw.storage.from(this.bucket)
-    }
-
-    /** 解析签名有效期：缺省取配置下限，必须为范围内的整数秒 */
-    private resolveExpiry(expiresIn: number | undefined): number {
-        const value = expiresIn ?? this.minSignedUrlSeconds
-        if (!Number.isInteger(value) || value < this.minSignedUrlSeconds || value > this.maxSignedUrlSeconds) {
-            throw new RangeError(
-                `签名 URL 有效期必须是 ${String(this.minSignedUrlSeconds)}–${String(this.maxSignedUrlSeconds)} 秒的整数`,
-            )
+        if (this.fileClient === null) {
+            this.fileClient = this.app.raw.storage.from(this.bucket)
         }
-        return value
+        return this.fileClient
     }
 
-    // ── 对象管理（带归属前缀校验，返回官方 { data, error }） ──
+    /** 解析对象路径：配置了 prefix 时必须位于前缀内，否则仅做基础路径校验 */
+    private resolvePath(path: string): string {
+        if (this.prefix === undefined) return assertObjectPath(path)
+        return assertPathInPrefix(path, this.prefix)
+    }
+
+    /** 解析列举前缀：配置了 prefix 时允许省略、等于前缀或位于其下 */
+    private resolveListPath(path: string | undefined): string | undefined {
+        if (this.prefix === undefined) return path
+        if (path === undefined || path.trim().length === 0) return this.prefix
+        const normalized = normalizePrefix(path)
+        if (normalized === this.prefix || normalized.startsWith(`${this.prefix}/`)) return path
+        throw new CloudBaseSdkError('STORAGE_PATH_FORBIDDEN', 'permission', '对象路径不在允许的归属前缀范围内')
+    }
+
+    // ── 对象管理（参数与返回对齐官方 app.storage.from(bucket) 契约） ──
 
     /** 上传对象 */
-    upload(path: string, body: BucketFileBody, scope: StoragePathScope, options?: FileOptions): Promise<BucketResult<UploadResult>> {
-        return this.files().upload(assertPathInPrefix(path, scope.prefix), body, options)
+    upload(path: string, body: BucketFileBody, options?: FileOptions): ReturnType<BucketFileApi['upload']> {
+        return this.files().upload(this.resolvePath(path), body, options)
     }
 
     /** 覆盖更新对象 */
-    update(path: string, body: BucketFileBody, scope: StoragePathScope, options?: FileOptions): Promise<BucketResult<UploadResult>> {
-        return this.files().update(assertPathInPrefix(path, scope.prefix), body, options)
+    update(path: string, body: BucketFileBody, options?: FileOptions): ReturnType<BucketFileApi['update']> {
+        return this.files().update(this.resolvePath(path), body, options)
     }
 
     /** 下载对象（返回 thenable，默认 Blob，可 asStream 流式） */
-    download(path: string, scope: StoragePathScope, options?: DownloadOptions, parameters?: FetchParameters) {
-        return this.files().download(assertPathInPrefix(path, scope.prefix), options, parameters)
+    download(path: string, options?: DownloadOptions, parameters?: FetchParameters): ReturnType<BucketFileApi['download']> {
+        return this.files().download(this.resolvePath(path), options, parameters)
     }
 
     /** 获取对象列表（游标分页，返回官方完整响应含 folders/objects/hasNext/nextCursor） */
-    list(path: string | undefined, scope: StoragePathScope | undefined, options?: Parameters<BucketFileApi['list']>[1], parameters?: FetchParameters) {
-        const prefix = scope === undefined ? path : assertPathInPrefix(path ?? '', scope.prefix)
-        return this.files().list(prefix, options, parameters)
+    list(path?: string, options?: Parameters<BucketFileApi['list']>[1], parameters?: FetchParameters): ReturnType<BucketFileApi['list']> {
+        return this.files().list(this.resolveListPath(path), options, parameters)
     }
 
-    /** 删除对象（单次最多 100 个，SDK 自动分批） */
-    remove(paths: readonly string[], scope: StoragePathScope): Promise<BucketResult<FullObject[]>> {
-        const normalized = paths.map((path) => assertPathInPrefix(path, scope.prefix))
-        return this.files().remove(normalized)
+    /** 删除对象（SDK 自动分批） */
+    remove(paths: readonly string[]): ReturnType<BucketFileApi['remove']> {
+        return this.files().remove(paths.map((path) => this.resolvePath(path)))
     }
 
     /** 复制对象（支持跨 Bucket） */
-    copy(fromPath: string, toPath: string, scope: StoragePathScope, options?: DestinationOptions): Promise<BucketResult<{ path: string }>> {
-        return this.files().copy(
-            assertPathInPrefix(fromPath, scope.prefix),
-            assertPathInPrefix(toPath, scope.prefix),
-            options,
-        )
+    copy(fromPath: string, toPath: string, options?: DestinationOptions): ReturnType<BucketFileApi['copy']> {
+        return this.files().copy(this.resolvePath(fromPath), this.resolvePath(toPath), options)
     }
 
     /** 移动对象（复制到目标后删除源，支持跨 Bucket） */
-    move(fromPath: string, toPath: string, scope: StoragePathScope, options?: DestinationOptions): Promise<BucketResult<{ message: string }>> {
-        return this.files().move(
-            assertPathInPrefix(fromPath, scope.prefix),
-            assertPathInPrefix(toPath, scope.prefix),
-            options,
-        )
+    move(fromPath: string, toPath: string, options?: DestinationOptions): ReturnType<BucketFileApi['move']> {
+        return this.files().move(this.resolvePath(fromPath), this.resolvePath(toPath), options)
     }
 
     /** 获取对象元信息 */
-    info(path: string, scope: StoragePathScope): Promise<BucketResult<ObjectInfo>> {
-        return this.files().info(assertPathInPrefix(path, scope.prefix))
+    info(path: string): ReturnType<BucketFileApi['info']> {
+        return this.files().info(this.resolvePath(path))
     }
 
     /** 判断对象是否存在 */
-    exists(path: string, scope: StoragePathScope): Promise<BucketResult<boolean>> {
-        return this.files().exists(assertPathInPrefix(path, scope.prefix))
+    exists(path: string): ReturnType<BucketFileApi['exists']> {
+        return this.files().exists(this.resolvePath(path))
     }
 
-    /** 生成单个对象签名下载 URL */
-    createSignedUrl(path: string, options: BucketSignedUrlOptions): Promise<BucketResult<{ fullSignedURL: string }>> {
-        const objectPath = assertPathInPrefix(path, options.prefix)
-        const expiresIn = this.resolveExpiry(options.expiresIn)
-        const signedOptions: SignedUrlOptions | undefined = options.download === undefined ? undefined : { download: options.download }
-        return this.files().createSignedUrl(objectPath, expiresIn, signedOptions)
+    /** 生成单个对象签名下载 URL（expiresIn 单位秒） */
+    createSignedUrl(path: string, expiresIn: number, options?: SignedUrlOptions): ReturnType<BucketFileApi['createSignedUrl']> {
+        return this.files().createSignedUrl(this.resolvePath(path), expiresIn, options)
     }
 
     /** 批量生成对象签名下载 URL */
-    createSignedUrls(paths: readonly string[], options: BucketBatchSignedUrlOptions): Promise<BucketResult<Array<{ path: string; fullSignedURL: string | null; error: string | null }>>> {
-        const normalized = paths.map((path) => assertPathInPrefix(path, options.prefix))
-        const expiresIn = this.resolveExpiry(options.expiresIn)
-        return this.files().createSignedUrls(normalized, expiresIn)
+    createSignedUrls(paths: readonly string[], expiresIn: number, options?: SignedUrlOptions): ReturnType<BucketFileApi['createSignedUrls']> {
+        return this.files().createSignedUrls(paths.map((path) => this.resolvePath(path)), expiresIn, options)
     }
 
     /** 生成签名上传 URL（第一阶段），返回与 uploadToSignedUrl 配合的 token */
-    createSignedUploadUrl(path: string, scope: StoragePathScope, options?: { upsert?: boolean }) {
-        return this.files().createSignedUploadUrl(assertPathInPrefix(path, scope.prefix), options)
+    createSignedUploadUrl(path: string, options?: { upsert?: boolean }): ReturnType<BucketFileApi['createSignedUploadUrl']> {
+        return this.files().createSignedUploadUrl(this.resolvePath(path), options)
     }
 
     /** 凭签名 token 上传对象（第二阶段，无需登录态） */
-    uploadToSignedUrl(path: string, token: string, body: BucketFileBody, scope: StoragePathScope, options?: FileOptions) {
-        return this.files().uploadToSignedUrl(assertPathInPrefix(path, scope.prefix), token, body, options)
+    uploadToSignedUrl(path: string, token: string, body: BucketFileBody, options?: FileOptions): ReturnType<BucketFileApi['uploadToSignedUrl']> {
+        return this.files().uploadToSignedUrl(this.resolvePath(path), token, body, options)
     }
 
     /** 获取 public bucket 对象的公开访问 URL（同步，不发请求） */
-    getPublicUrl(path: string, scope: StoragePathScope, options?: PublicUrlOptions): { data: { publicUrl: string } } {
-        return this.files().getPublicUrl(assertPathInPrefix(path, scope.prefix), options)
+    getPublicUrl(path: string, options?: PublicUrlOptions): { data: { publicUrl: string } } {
+        return this.files().getPublicUrl(this.resolvePath(path), options)
     }
 
-    /** 启用错误抛出模式 */
-    throwOnError(): BucketFileApi {
-        return this.files().throwOnError()
+    /** 启用错误抛出模式：作用于已缓存的官方客户端并返回门面自身以支持链式调用 */
+    throwOnError(): BucketStorageService {
+        this.fileClient = this.files().throwOnError()
+        return this
     }
 
-    /** 设置自定义请求头 */
-    setHeader(name: string, value: string): BucketFileApi {
-        return this.files().setHeader(name, value)
+    /** 设置自定义请求头：作用于已缓存的官方客户端并返回门面自身以支持链式调用 */
+    setHeader(name: string, value: string): BucketStorageService {
+        this.fileClient = this.files().setHeader(name, value)
+        return this
     }
 
     // ── Bucket 管理（直接透传官方，不做归属校验） ──
@@ -269,7 +236,7 @@ export class BucketStorageService {
                 ...(cursor === undefined ? {} : { cursor }),
             })
             if (result.data === null) throw result.error
-            const page: ListObjectsResponse = result.data
+            const page = result.data
             for (const entry of page.objects) {
                 if (typeof entry.name !== 'string' || entry.name.length === 0) {
                     throw new TypeError('列举对象响应缺少对象路径')
@@ -302,7 +269,7 @@ export class BucketStorageService {
         }
         const removed = options.dryRun === true || orphans.length === 0
             ? null
-            : await this.remove(orphans, { prefix: options.prefix })
+            : await this.files().remove(orphans.map((path) => this.resolvePath(path)))
         if (removed && removed.data === null) throw removed.error
         return { scanned: listed.paths.length, orphans, deleted: orphans, isTruncated: listed.isTruncated }
     }

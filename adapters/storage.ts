@@ -1,15 +1,14 @@
 /**
  * 云存储上传策略薄适配：路径、大小、MIME、扩展名与签名有效期白名单校验。
  * 复用约定：纯函数，消费端在调用官方存储 API 前使用；失败统一抛 CloudBaseSdkError。
- * 关键约束：路径解码后按白名单校验，禁止编码穿越与控制字符；所有数值边界收敛在本文件。
+ * 关键约束：路径解码后按白名单校验，禁止编码穿越与控制字符；有效期仅在显式传入上限时钳制，
+ * 不施加全局秒数上限；所有数值边界收敛在本文件。
  */
 import type { BlobLike, FileBody, StorageSecurityConfig, UploadOptions } from '../types'
 import { CloudBaseSdkError, isRecord } from '../core'
 
 /** 默认签名有效期（秒） */
 const DEFAULT_EXPIRY = 300
-/** 签名有效期上限（秒） */
-const MAX_EXPIRY = 900
 /** 上传路径白名单 */
 const UPLOAD_PATH_PATTERN = /^[A-Za-z0-9_\-/]+(\.[A-Za-z0-9_-]+)?$/u
 
@@ -70,14 +69,13 @@ function normalizeMimeType(value: string | undefined): string | undefined {
     return base === '' || base === undefined ? undefined : base
 }
 
-/** 钳制预签名有效期 */
+/** 归一化预签名有效期：显式提供上限时才钳制，不再施加全局 900 秒限制 */
 function sanitizePresignExpiry(expiry?: number, maxExpiry?: number): number {
-    const requestedMax = maxExpiry ?? MAX_EXPIRY
-    const upper = Number.isFinite(requestedMax)
-        ? Math.min(Math.max(1, Math.floor(requestedMax)), MAX_EXPIRY)
-        : MAX_EXPIRY
-    if (expiry === undefined || !Number.isFinite(expiry) || expiry <= 0) return DEFAULT_EXPIRY
-    return Math.min(Math.floor(expiry), upper)
+    const value = expiry === undefined || !Number.isFinite(expiry) || expiry <= 0
+        ? DEFAULT_EXPIRY
+        : Math.floor(expiry)
+    if (maxExpiry === undefined || !Number.isFinite(maxExpiry) || maxExpiry <= 0) return value
+    return Math.min(value, Math.floor(maxExpiry))
 }
 
 /** 解析上传内容与推断值：显式 size/mimeType 优先 */

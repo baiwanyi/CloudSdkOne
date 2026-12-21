@@ -9,8 +9,8 @@ export type { PgPostgrestTable } from './client'
 export { PgPostgrestBuilder } from './builder'
 export { createFilterContext, compileFilters, resolveOperator } from './filters'
 export type { PgFilterContextImpl, PgFilterChunk } from './filters'
-export { parseSelect, compileSelect } from './select'
-export type { PgPostgrestRelation, PgPostgrestRelationMap, PgSelectNode, PgSelectField, PgSelectProjection } from './select'
+export { parseSelect, compileSelect, collectEmbedTables, createRelationLoader, resolveRelation } from './select'
+export type { PgEmbedModifier, PgEmbedOrder, PgPostgrestRelation, PgPostgrestRelationMap, PgRelationLoader, PgSelectNode, PgSelectField, PgSelectProjection } from './select'
 export type {
     PgPostgrestError,
     PgPostgrestResponse,
@@ -21,6 +21,7 @@ export type {
     PgUpsertOptions,
     PgRpcOptions,
     PgOrderOptions,
+    PgOverrideTypesOptions,
     PgReferencedOptions,
     PgTextSearchOptions,
     PgFilterSpec,

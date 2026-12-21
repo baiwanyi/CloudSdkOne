@@ -5,8 +5,7 @@
  */
 export { BucketStorageService } from './bucket-service'
 export type {
-    BucketStorageApp, BucketStorageServiceOptions, StoragePathScope,
-    BucketSignedUrlOptions, BucketBatchSignedUrlOptions,
+    BucketStorageApp, BucketStorageServiceOptions,
     BucketListOptions, BucketListResult, OrphanCleanupOptions, OrphanCleanupResult,
 } from './bucket-service'
 export { assertObjectPath, assertPathInPrefix, normalizePrefix } from './path'

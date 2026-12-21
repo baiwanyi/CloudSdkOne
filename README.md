@@ -2,7 +2,7 @@
 
 CloudBase 云函数内部公共 SDK，由 `cloudfunctionone` 工程通过 pnpm workspace 以包名 `cloudsdkone` 引用，不作为独立对外产品发布。本包基于 `@cloudbase/js-sdk@4.1.0-beta.4` 做完整门面封装（该版本对齐 Web v4 文档，具备 rdb/realtime/ai/storage.from 等全部能力；Beta 属 v4 系列预发布版，稳定版 4.0.0 缺少这些能力，故暂用最新版）：六大模块（认证、文档数据库、实时推送、关系型数据库、云存储、AI）均提供门面，底层复用官方 API 与官方 `{ data, error }` 契约；另提供实例管理、安全校验、通用工具、V4 云函数响应归一与 Node 专用 PostgreSQL 直连。
 
-六模块门面均不重复实现官方能力，只做实例收口、参数校验与类型转出；生成/订阅/ CRUD 等语义完全沿用官方文档。
+六模块门面均不重复实现官方能力，只做实例收口、参数校验与类型转出；生成/订阅/ CRUD 等语义完全沿用官方文档。本包面向 Node / 云函数运行时；uni-app 与 React Native 适配器（`@cloudbase/adapter-uni-app`、`@cloudbase/adapter-rn`）不在本包范围，需要跨端时由调用方自行注册适配器后直接使用官方 SDK。官方已废弃的 `collection.watch()`（`@cloudbase/realtime`）与 `app.apis`（`@cloudbase/apis`）默认不挂载，本包不封装这两项。
 
 治理能力（幂等、熔断、配额、失败锁定、任务锁、令牌）的存储契约定义在 `cloudsdkone/contracts`，由 `cloudfunctionone` 的 `packages/*` 重导出，保持单一定义源。
 
@@ -32,15 +32,15 @@ const app = CloudBaseApp.getInstance({
 
 | 接口 | 参数 | 返回值 | 用途 |
 |---|---|---|---|
-| `CloudBaseApp.getInstance(config)` | `config: CloudBaseConfig` | `CloudBaseApp` | 按配置指纹获取或创建实例（LRU 上限 10）。`env` 必填；`config.env` 为空时抛 `Error` |
+| `CloudBaseApp.getInstance(config)` | `config: CloudBaseConfig` | `CloudBaseApp` | 按配置指纹获取或创建实例（LRU 上限 10）；`env` 可选，Node 云函数环境省略时由 SDK 自动使用当前环境 |
 | `CloudBaseApp.getMostRecentInstance()` | 无 | `CloudBaseApp \| null` | 取最近访问/创建的实例 |
 | `CloudBaseApp.clearAll()` | 无 | `Promise<void>` | 销毁全部实例并清空内存凭证 |
 | `app.getAuth()` | 无 | `SdkAuth` | 同步调用官方 `app.auth()` 取 Auth 实例（v4 GoTrue App） |
-| `app.getDatabase()` | 无 | `SdkDatabase` | 取底层 database 实例，供扩展能力使用 |
+| `app.getDatabase(config?)` | `config?: DatabaseConfig` | `SdkDatabase` | 取底层 database 实例；`config` 支持 `{ instance?, database? }`，不传时使用默认实例/默认库 |
 | `app.getStorage()` | 无 | `SdkApp['storage']` | 取底层 storage 实例 |
 | `app.getRawAppSync()` | 无 | `SdkApp \| null` | 同步取底层 app，未初始化返回 `null` |
-| `app.callFunctionV4(options, callback?)` | `options: Record<string, unknown>`, `callback?: (err, res) => void` | `Promise<Result<ICallFunctionResponse<T>>>` | 调用云函数并返回判别联合：成功为 `{ data: ICallFunctionResponse<T>, error: null }`（含 `hasResult` 标记），失败为 `{ data: null, error: CloudBaseSdkError }`（携带 `code`/`message`/`requestId`）。官方按网关 statusCode 判定成败（2xx 成功，即使 result 为 null/undefined）；官方抛错（含 `throw` 模式）也收口为失败分支。`callback` 按官方签名原样透传，不参与 Result 包装 |
-| `app.sendTemplateNotification(params, opts?)` | `ITemplateNotifyReq`, `{ timeout?: number }?` | `Promise<ICallFunctionResponse>` | 发送模板消息通知（Node 端），透传官方结果 |
+| `app.callFunctionV4(options, callback?)` | `options: Record<string, unknown>`, `callback?: (err, res) => void` | `Promise<Result<ICallFunctionResponse<T>>>` | 调用云函数并返回判别联合：成功为 `{ data: ICallFunctionResponse<T>, error: null }`（仅官方四字段 `requestId/result/code/message`，不附加非官方字段），失败为 `{ data: null, error: CloudBaseSdkError }`（携带 `code`/`message`/`requestId`）。官方按网关 statusCode 判定成败（2xx 成功，即使 result 为 null/undefined）；官方抛错（含 `throw` 模式）也收口为失败分支。`callback` 按本地 SDK 签名作为第二参数透传，`options.callback` 会被白名单过滤 |
+| `app.sendTemplateNotification(params, opts?)` | `ITemplateNotifyReq`, `{ timeout?: number }?` | `Promise<ISendTemplateNotificationResult>`（`{ result?, requestId? }`） | 发送模板消息通知（Node 端），透传官方结果 |
 | `app.parseContext(context)` | `context: Record<string, unknown>` | `ParseContextResult` | 解析云函数上下文（V4 字段：`memory_limit_in_mb`/`time_limit_in_ms`/`request_id`/`environ`/`function_version`/`function_name`/`namespace`）；`environment` 为对象时先序列化再交官方，官方抛错/返回非法值/未初始化均返回 `{}` |
 | `app.getConfig()` | 无 | `Omit<CloudBaseConfig, 'secretId' \| 'secretKey' \| 'sessionToken' \| 'credentials' \| 'accessKey' \| 'context'>` | 取脱敏配置快照；`auth` 为浅拷贝，修改不影响内部状态 |
 | `app.destroy()` | 无 | `Promise<void>` | 登出并移出缓存；登出失败不影响销毁 |
@@ -50,7 +50,7 @@ const app = CloudBaseApp.getInstance({
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `env` | `string` | 必填 | 环境 ID |
+| `env` | `string` | 可选 | 环境 ID；Node.js 云函数环境下可不传，由 SDK 自动使用当前环境 |
 | `accessKey` | `string` | — | Publishable Key，浏览器免密访问 |
 | `secretId` / `secretKey` | `string` | — | 服务端密钥 |
 | `sessionToken` | `string` | — | STS 临时凭证令牌 |
@@ -60,15 +60,18 @@ const app = CloudBaseApp.getInstance({
 | `throw` | `boolean` | 随 `authMode` | 业务错误是否抛错；显式设置优先于 `authMode` 推导，`false` 时返回 `{code,message,requestId}` |
 | `timeout` | `number` | 官方默认 | 请求超时（毫秒） |
 | `lang` | `'zh-CN' \| 'en-US'` | — | 错误信息语言 |
-| `auth.detectSessionInUrl` | `boolean` | `true` | 从 URL 探测会话（对齐官方 v4 默认） |
-| `auth.persistence` | `'local' \| 'session' \| 'none'` | `'none'` | 会话持久化 |
+| `persistence` | `'local' \| 'session' \| 'none'` | `'local'` | 登录态存储位置（对齐官方顶层参数默认值；本包注入内存 storage，不落盘） |
+| `debug` | `boolean` | `false` | 是否打开调试日志（含 GoTrue 调试日志） |
+| `useWxCloud` | `boolean` | `false` | 微信小程序 `signInWithOpenId` / `signInWithPhoneAuth` 是否经微信云开发发送请求 |
+| `auth.detectSessionInUrl` | `boolean \| ((url: URL, params: Record<string, string>) => boolean)` | `true` | 从 URL 探测会话（对齐官方 v4 默认，支持函数形态） |
+| `auth.persistSession` | `boolean` | 见说明 | 是否写入本地存储，显式设置后优先于 `persistence` |
 | `auth.autoRefreshToken` | `boolean` | 官方默认 | 是否自动刷新令牌 |
 | `auth.flowType` | `'implicit' \| 'pkce'` | 官方默认 | OAuth 流程类型 |
 | `auth.emitEvent` | `boolean` | 官方默认 | 会话变化是否触发事件 |
 | `credentials` | `{ privateKey, privateKeyId, envId }` | — | 自定义登录私钥，映射为官方 snake_case |
 | `context` | `Record<string, unknown>` | — | 云函数免签上下文；**不入配置快照** |
 
-凭证仅存内存、按环境 ID 隔离，不写 localStorage。相同配置复用实例，指纹覆盖全部配置字段。
+凭证注入内存 storage、按环境 ID 隔离，不写 localStorage/磁盘。相同配置复用实例，指纹覆盖全部配置字段。
 
 ---
 
@@ -90,18 +93,20 @@ await db.collection('notes').add({ title: 'hello' })
 await db.collection('notes').doc('id').update({ status: 'done' })
 ```
 
+`DatabaseService` 可选第二参数 `config: DatabaseConfig`（`instance?: string`、`database?: string`），透传给官方 `app.database(config)`；`CloudBaseApp.getDatabase(config?)` 同理。不传时保持默认实例与默认库，现有调用无需改动。
+
 ### 服务门面
 
 | 接口 | 参数 | 返回值 | 用途 |
 |---|---|---|---|
-| `new DatabaseService(app)` | `app: CloudBaseApp` | `DatabaseService` | 创建门面 |
+| `new DatabaseService(app, config?)` | `app: CloudBaseApp`, `config?: DatabaseConfig` | `DatabaseService` | 创建门面；配置透传至官方 `app.database(config)` |
 | `db.collection(name)` | `name: string` | `CollectionHandle` | 取集合引用；校验集合名 |
 | `db.createCollection(name)` | `name: string` | `Promise<void>` | 创建集合；不支持时抛 `DB_CREATE_COLLECTION_UNAVAILABLE` |
 | `db.command()` | 无 | `Chain` | 取官方 command 操作符工厂 |
 | `db.compare(op, value)` | `op: QueryOperator`, `value: unknown` | `unknown` | 生成查询操作符（`eq/neq/lt/lte/gt/gte/in/nin/and/or/not/nor/exists/mod/all/elemMatch/size`） |
 | `db.fieldUpdate(op, value?)` | `op: UpdateOperator`, `value?: unknown` | `unknown` | 生成更新操作符（`set/inc/mul/remove/push/pull/pop/unshift/shift/pullAll/addToSet`） |
-| `db.regexp(pattern, options?)` | `pattern: string`, `options?: string` | `unknown` | 生成正则操作符；pattern 限 1–512 字符 |
-| `db.serverDate(offset?)` | `offset?: number` | `unknown` | 生成服务端时间操作符 |
+| `db.regexp(params)` | `params: { regexp: string; options?: string }` | `unknown` | 生成正则操作符，入参对齐官方 `db.RegExp({ regexp, options })`；regexp 限 1–512 字符 |
+| `db.serverDate(options?)` | `options?: { offset?: number }` | `unknown` | 生成服务端时间操作符，入参对齐官方 `db.serverDate(options)` |
 | `db.geoNear(options)` | `options: GeoNearOptions` | `unknown` | 生成地理位置近邻查询 |
 | `db.geoWithin(options)` | `options: GeoWithinOptions` | `unknown` | 生成地理位置范围查询 |
 | `db.geoIntersects(options)` | `options: GeoIntersectsOptions` | `unknown` | 生成地理位置相交查询 |
@@ -112,7 +117,7 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 
 | 接口 | 参数 | 返回值 | 用途 |
 |---|---|---|---|
-| `col.doc(id)` | `id: DocumentId`（`string \| number`） | `DocumentHandle` | 取文档引用；校验 ID，对齐官方数字 ID |
+| `col.doc(id)` | `id: DocumentId`（`string \| number`） | `DocumentHandle` | 取文档引用；支持数字与任意非空字符串 ID（拒绝 `/`、`..`、`\` 路径穿越字符） |
 | `col.add(data)` | `data: Record<string, unknown> \| Array<Record<string, unknown>>` | `Promise<AddResult>` (`{ id? / ids? / insertedIds?, requestId? }`) | 对齐官方单次批量 `add`；允许携带 `_id`，禁止 `_openid` |
 | `col.addAll(docs)` | `docs: Array<Record<string, unknown>>` | `Promise<AddResult>` (`{ ids: string[] }`) | 兼容批量入口，每批 20 条调用官方批量 `add`；**非原子**，部分失败抛 `DB_ADD_ALL_PARTIAL` 并给出已成功条数 |
 | `col.where(condition?)` | `condition?: QueryCondition` | `QueryBuilder` | 创建查询，默认空条件 |
@@ -126,15 +131,14 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 | 接口 | 参数 | 返回值 | 用途 |
 |---|---|---|---|
 | `q.where(condition)` | `condition: QueryCondition` | `QueryBuilder` | 追加过滤条件；递归校验危险操作符与键数预算 |
-| `q.orderBy(field, direction?)` | `field: string`, `direction?: 'asc' \| 'desc'` | `QueryBuilder` | 排序字段，最长 64 字符 |
+| `q.orderBy(field, direction?)` | `field: string`, `direction?: 'asc' \| 'desc'` | `QueryBuilder` | 排序字段，最长 64 字符，支持 `_id` 等合法字段名 |
 | `q.limit(value)` | `value: number` | `QueryBuilder` | 限制条数（默认 100，对齐官方），钳制到 0–1000 并取整 |
-| `q.skip(value)` | `value: number` | `QueryBuilder` | 跳过条数，钳制到 0–10000 并取整 |
+| `q.skip(value)` | `value: number` | `QueryBuilder` | 跳过条数，非负整数取整后透传（官方未设上限） |
 | `q.field(fields)` | `fields: Record<string, boolean \| 0 \| 1>` | `QueryBuilder` | 字段投影 |
 | `q.get()` | 无 | `Promise<GetResult>` | 执行查询（可重试） |
 | `q.count()` | 无 | `Promise<CountResult>` | 统计匹配数（可重试） |
 | `q.update(data)` | `data: Record<string, unknown>` | `Promise<UpdateResult>` (`{ updated: number }`) | 条件更新；**不重试** |
 | `q.remove()` | 无 | `Promise<RemoveResult>` (`{ deleted: number }`) | 条件删除；**不重试** |
-| `q.watch(options)` | `options: RealtimeWatchOptions<T>` | `RealtimeListener` | 实时监听，`close()` 幂等 |
 | `q.aggregate()` | 无 | `AggregatePipeline` | 创建聚合管道 |
 
 ### 文档句柄（DocumentHandle）
@@ -146,9 +150,10 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 | `doc.set(data)` | `data: Record<string, unknown>` | `Promise<SetResult>` (`{ updated?, created? }`) | 覆盖写入（不存在则创建） |
 | `doc.update(data)` | `data: Record<string, unknown>` | `Promise<UpdateResult>` | 局部更新 |
 | `doc.remove()` | 无 | `Promise<RemoveResult>` | 删除文档 |
-| `doc.watch(options)` | `options: RealtimeWatchOptions<T>` | `RealtimeListener` | 实时监听单文档 |
 
 写入载荷统一禁止 `_openid`，更新/覆盖禁止 `_id`（`add` 除外）。
+
+官方已废弃的 `collection.watch()` 需额外安装 `@cloudbase/realtime` 并 `registerRealtime(cloudbase)`，本门面不提供 `watch()`；需要实时推送请使用 `RealtimeService`（Broadcast / Presence / Postgres CDC）。
 
 ### 聚合管道（AggregatePipeline）
 
@@ -171,7 +176,9 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 
 ### 校验工具
 
-从 SDK 主入口（`cloudsdkone`）直接导入：`validateCollectionName(name)`、`validateDocId(id)`、`validateFilter(filter)`、`validateAggregateStructure(value)`、`validateWriteData(data, { allowId? })`、`validateProjection(projection)`、`validateOrderBy(field)`、`sanitizeLimit(limit)`、`sanitizeSkip(skip)`。全部为纯函数，校验失败抛 `CloudBaseSdkError`。
+从 SDK 主入口（`cloudsdkone`）直接导入：`validateCollectionName(name)`、`validateDocId(id)`、`validateFilter(filter)`、`validateAggregateStructure(value)`、`validateWriteData(data, { allowId? })`、`validateProjection(projection)`、`validateOrderBy(field)`、`sanitizeLimit(limit)`、`sanitizeSkip(skip)`。全部为纯函数，校验失败抛 `CloudBaseSdkError`。官方 `db.command` 表达式带自定义原型，过滤校验将其视为不可拆分的叶子值，不误拒 `db.RegExp` 等合法操作符对象。
+
+数据库响应若顶层含非空业务 `code`（如 `PERMISSION_DENIED`、`INVALID_PARAM`、`NETWORK_ERROR`），读写与聚合执行统一抛出 `CloudBaseSdkError`（携带 `code`/`message`/`requestId`），不会归一为“空结果成功”。
 
 ---
 
@@ -244,47 +251,45 @@ createScope: (seed, runtimeContext) => ({
 
 ## 4. 云存储（BucketStorageService）
 
-基于官方 `app.storage.from(bucket)` 的 Bucket 对象接口，覆盖对象管理与 Bucket 管理全部能力。遵循官方 V4 契约：所有对象方法返回官方 `{ data, error }`，不重复封装错误；参数与返回类型从官方真实方法推导，避免契约漂移。
+基于官方 `app.storage.from(bucket)` 的 Bucket 对象接口，覆盖对象管理与 Bucket 管理全部能力。遵循官方 V4 契约：对象方法签名、参数与返回类型与官方文档一致，返回官方 `{ data, error }`，不重复封装错误；参数与返回类型从官方真实方法推导，避免契约漂移。
 
 ```ts
 import { BucketStorageService } from 'cloudsdkone'
 
 const storage = new BucketStorageService(app, {
     bucket: 'images',
-    minSignedUrlSeconds: 300,   // 可选，默认 300
-    maxSignedUrlSeconds: 900,   // 可选，默认 900
+    prefix: 'users/u1',         // 可选：配置后对象路径必须位于该前缀下
 })
-const scope = { prefix: 'users/u1' }
 
 // 上传：body 为官方 FileBody，options 为官方 FileOptions（如 contentType/upsert）
-const { data, error } = await storage.upload('users/u1/avatar.png', fileBody, scope, { contentType: 'image/png' })
+const { data, error } = await storage.upload('users/u1/avatar.png', fileBody, { contentType: 'image/png' })
 
-// 签名链接：路径须位于 scope.prefix 下，有效期钳制到配置范围
-const signed = await storage.createSignedUrl('users/u1/avatar.png', { prefix: 'users/u1', expiresIn: 600 })
+// 签名链接：expiresIn 单位秒，透传官方，不施加全局有效期上限
+const signed = await storage.createSignedUrl('users/u1/avatar.png', 3600, { download: 'a.png' })
 ```
 
 ### 对象管理 API
 
-对象方法均先做归属前缀校验（`assertPathInPrefix`），越权抛 `STORAGE_PATH_FORBIDDEN`；`scope` 传 `{ prefix }`，三方路径必须位于该前缀内。返回官方 `{ data, error }`。
+配置 `prefix` 时对象方法先做归属前缀校验（`assertPathInPrefix`），越权抛 `STORAGE_PATH_FORBIDDEN`；未配置时只做基础路径校验（`assertObjectPath`）。配置 `prefix` 后 `list(path?)` 允许省略、等于前缀或位于其下。返回官方 `{ data, error }`。
 
 | 接口 | 参数 | 返回值 | 用途 |
 |---|---|---|---|
-| `storage.upload(path, body, scope, options?)` | `path: string`, `body: BucketFileBody`, `scope: StoragePathScope`, `options?: FileOptions` | `Promise<BucketResult<UploadResult>>` | 上传对象；options 沿用官方 `contentType`/`upsert` 等 |
-| `storage.update(path, body, scope, options?)` | 同 `upload` | `Promise<BucketResult<UploadResult>>` | 覆盖更新对象 |
-| `storage.download(path, scope, options?, params?)` | `options?: DownloadOptions`, `params?: FetchParameters` | 官方下载返回 | 下载对象 |
-| `storage.list(path, scope, options?, params?)` | `path?: string`, `scope?`, `options?: 官方 list 选项` | 官方列表返回 | 列举对象 |
-| `storage.info(path, scope)` | `path: string`, `scope` | `Promise<BucketResult<ObjectInfo>>` | 取对象元信息（官方字段） |
-| `storage.exists(path, scope)` | `path: string`, `scope` | `Promise<BucketResult<boolean>>` | 判断对象是否存在 |
-| `storage.remove(paths, scope)` | `readonly string[]`, `scope` | `Promise<BucketResult<FullObject[]>>` | 批量删除 |
-| `storage.copy(from, to, scope, options?)` | `from/to: string`, `options?: DestinationOptions` | `Promise<BucketResult<{ path: string }>>` | 复制对象 |
-| `storage.move(from, to, scope, options?)` | 同 `copy` | `Promise<BucketResult<{ message: string }>>` | 移动对象 |
-| `storage.createSignedUrl(path, options)` | `options: BucketSignedUrlOptions`（含 `prefix`/`expiresIn?`/`download?`） | `Promise<BucketResult<{ fullSignedURL: string }>>` | 单对象签名链接；有效期缺省取下限，越界抛 `RangeError` |
-| `storage.createSignedUrls(paths, options)` | `readonly string[]`, `BucketBatchSignedUrlOptions` | `Promise<BucketResult<Array<{ path, fullSignedURL, error }>>>` | 批量签名链接 |
-| `storage.createSignedUploadUrl(path, scope, options?)` | `options?: { upsert?: boolean }` | 官方返回 | 生成上传签名 URL |
-| `storage.uploadToSignedUrl(path, token, body, scope, options?)` | `token: string`, 其余同上 | 官方返回 | 用签名 URL 上传 |
-| `storage.getPublicUrl(path, scope, options?)` | `options?: PublicUrlOptions` | `{ data: { publicUrl: string } }` | 取公开 URL |
-| `storage.throwOnError()` | 无 | `BucketFileApi` | 切换官方 throw 模式，返回底层 Bucket 客户端 |
-| `storage.setHeader(name, value)` | `name: string`, `value: string` | `BucketFileApi` | 设置官方请求头 |
+| `storage.upload(path, body, options?)` | `path: string`, `body: BucketFileBody`, `options?: FileOptions` | `Promise<BucketResult<UploadResult>>` | 上传对象；options 沿用官方 `contentType`/`upsert` 等 |
+| `storage.update(path, body, options?)` | 同 `upload` | `Promise<BucketResult<UploadResult>>` | 覆盖更新对象 |
+| `storage.download(path, options?, params?)` | `options?: DownloadOptions`, `params?: FetchParameters` | 官方下载返回 | 下载对象 |
+| `storage.list(path?, options?, params?)` | `path?: string`, `options?: 官方 list 选项`, `params?: FetchParameters` | 官方列表返回 | 列举对象 |
+| `storage.info(path)` | `path: string` | `Promise<BucketResult<ObjectInfo>>` | 取对象元信息（官方字段） |
+| `storage.exists(path)` | `path: string` | `Promise<BucketResult<boolean>>` | 判断对象是否存在 |
+| `storage.remove(paths)` | `readonly string[]` | `Promise<BucketResult<FullObject[]>>` | 批量删除 |
+| `storage.copy(from, to, options?)` | `from/to: string`, `options?: DestinationOptions` | `Promise<BucketResult<{ path: string }>>` | 复制对象 |
+| `storage.move(from, to, options?)` | 同 `copy` | `Promise<BucketResult<{ message: string }>>` | 移动对象 |
+| `storage.createSignedUrl(path, expiresIn, options?)` | `expiresIn: number`（秒）, `options?: SignedUrlOptions` | `Promise<BucketResult<{ fullSignedURL: string }>>` | 单对象签名链接，对齐官方签名 |
+| `storage.createSignedUrls(paths, expiresIn, options?)` | `readonly string[]`, `expiresIn: number`, `options?: SignedUrlOptions` | `Promise<BucketResult<Array<{ path, fullSignedURL, error }>>>` | 批量签名链接 |
+| `storage.createSignedUploadUrl(path, options?)` | `options?: { upsert?: boolean }` | 官方返回 | 生成上传签名 URL |
+| `storage.uploadToSignedUrl(path, token, body, options?)` | `token: string`, 其余同上 | 官方返回 | 用签名 URL 上传 |
+| `storage.getPublicUrl(path, options?)` | `options?: PublicUrlOptions` | `{ data: { publicUrl: string } }` | 取公开 URL |
+| `storage.throwOnError()` | 无 | `BucketStorageService`（返回门面自身） | 启用错误抛出模式；作用于已缓存的官方客户端并支持链式调用 |
+| `storage.setHeader(name, value)` | `name: string`, `value: string` | `BucketStorageService`（返回门面自身） | 设置自定义请求头；作用于已缓存的官方客户端并支持链式调用 |
 
 ### Bucket 管理 API
 
@@ -302,7 +307,8 @@ const signed = await storage.createSignedUrl('users/u1/avatar.png', { prefix: 'u
 ### 安全边界
 
 - 对象路径归属最终由 `storage.objects` 的 RLS 策略与调用身份决定；门面校验只提供前置防跨租户保护。
-- 签名 URL 有效期钳制到构造配置的 `[minSignedUrlSeconds, maxSignedUrlSeconds]`（默认 300–900 秒）。
+- 签名链接有效期由官方 `expiresIn`（秒）决定，本包不施加 300–900 秒硬性范围；`adapters/storage.ts` 的 `validatePresignExpiry` 也仅对显式传入的 `maxExpiry` 做可选钳制。
+- 同一 Bucket 的官方客户端实例在门面内缓存；`throwOnError()` 与 `setHeader()` 返回门面自身以支持链式调用，配置对后续全部对象方法持续生效。
 - 管理面操作（Bucket 增删改查）不做路径归属校验，调用方须自行保证管理权限。
 
 ---
@@ -316,10 +322,10 @@ const signed = await storage.createSignedUrl('users/u1/avatar.png', { prefix: 'u
 | `adaptSession(session)` | `unknown` | `FrameworkSession` | 官方 `access_token`/`refresh_token`/`expires_in` 补出 camelCase 别名 |
 | `toOfficialSession(session)` | `unknown` | `OfficialSession` | 反向转回 snake_case（含 `expires_in`）供官方 `setSession` 使用 |
 | `validateUploadPolicy(options, config?)` | `UploadOptions`, `StorageSecurityConfig?` | `void` | 上传前校验路径、大小、MIME 与扩展名白名单 |
-| `validatePresignExpiry(expiry?, maxExpiry?)` | `number?`, `number?` | `number` | 钳制签名有效期到 1–900 秒，缺省 300 |
-| `sanitizeFunctionOptions(options)` | `Record<string, unknown>` | `Record<string, unknown>` | 只保留官方字段（`name/data/type/method/path/header/parse/query/search`） |
-| `validateConnectorMethod(method?)` | `string?` | `string` | 归一为小写并检查连接器方法白名单，缺省 `post` |
-| `normalizeFunctionResponse(response)` | `ICallFunctionResponse` | `NormalizedFunctionResponse` | 按 V4 口径归一为 `{requestId, result, code, message}`；以 `hasResult`（官方 2xx 恒带 result 键）判成功，result 为 null/undefined 的成功不被误判 |
+| `validatePresignExpiry(expiry?, maxExpiry?)` | `number?`, `number?` | `number` | 归一签名有效期：缺省或非法回退 300；仅当显式提供 `maxExpiry` 时钳制到该上限，不再施加全局 900 秒限制 |
+| `sanitizeFunctionOptions(options)` | `Record<string, unknown>` | `Record<string, unknown>` | 只保留官方字段（`name/data/type/method/path/header/parse/query/search`）；`options.callback` 会被过滤，callback 请作为 `callFunctionV4` 第二参数传入 |
+| `validateConnectorMethod(method?)` | `string?` | `string` | 归一为小写并检查连接器方法白名单，缺省 `post`（连接器所在的 `app.apis` 属官方已废弃模块，需额外安装 `@cloudbase/apis` 并 `registerApis`） |
+| `normalizeFunctionResponse(response)` | `ICallFunctionResponse` | `NormalizedFunctionResponse` | 按 V4 口径归一为 `{requestId, result, code, message}`；以响应是否含 `result` 键判成功（官方 2xx 恒带 result 键），result 为 null/undefined 的成功不被误判 |
 
 ```ts
 import {
@@ -337,18 +343,16 @@ validateUploadPolicy({ cloudPath: 'images/a.png', filePath: bytes, mimeType: 'im
     allowedExtensions: ['.png'],
     maxFileSize: 1024 * 1024,
 })
-await app.uploadFile({ cloudPath: 'images/a.png', filePath: bytes })
 
 await app.callFunction(sanitizeFunctionOptions({ name: 'echo', data: { a: 1 }, retry: true }))
-const method = validateConnectorMethod('get')
-await app.apis['myConnector'][method]({ params: { id: 1 } })
+const method = validateConnectorMethod('get') // 使用 app.apis 前需按官方文档安装 @cloudbase/apis 并 registerApis
 ```
 
 校验失败统一抛 `CloudBaseSdkError`。
 
 `UploadOptions`：`cloudPath`（必填）、`filePath` / `fileBody`（二选一，同时传入抛 `STORAGE_INVALID_OPTIONS`）、`mimeType`、`size`、`headers`、`onUploadProgress`。本地路径对象 `{ filePath: string }` 必须显式提供 `size`。
 
-`StorageSecurityConfig`：`allowedMimeTypes`、`allowedExtensions`、`maxFileSize`、`maxSignedExpiry`（供消费端传给官方签名接口，本包 `validatePresignExpiry` 的上限固定为 900 秒）。
+`StorageSecurityConfig`：`allowedMimeTypes`、`allowedExtensions`、`maxFileSize`、`maxSignedExpiry`（供消费端传给官方签名接口；不传时 `validatePresignExpiry` 不再限制 900 秒）。
 
 ---
 
@@ -433,6 +437,16 @@ await withPg(config, async (client) => client.queryValue<number>(sql`select coun
 
 查询结果中 `int8`/`numeric`/`decimal` 仍以字符串返回，避免大整数精度丢失。
 
+### PostgREST 风格构建器（PgPostgrest）
+
+在纯 `pg` 连接之上以参数化 SQL 复刻官方 Web v4 `db.from()/db.rpc()` 调用形态（`db.from(table)` 提供 `select/insert/update/upsert/delete`，`db.rpc(fn, params, options)` 提供函数调用；支持过滤器、修饰符与关联查询，await 时返回 `{ data, error, count? }`）：
+
+- `upsert` 未传 `onConflict` 时按 `pg_index` 主键冲突更新，无法确定主键时返回错误；`ignoreDuplicates` 可同时保留 `onConflict` 目标；多行写入缺失列使用 `DEFAULT`。
+- `update` / `delete` 必须带至少一个过滤器，否则返回错误且不执行 SQL。
+- 嵌入关联外键默认从 `pg_constraint` 自动加载（可注入 `relations` 覆盖）；支持嵌入星号（`to_jsonb` 聚合）、`count`、`!inner`、`!外键/约束名` 消歧、关联列过滤（`EXISTS`）、引用表排序/`limit`/`range` 与 `order("alias(column)")`。
+- `rpc` 对标量/JSON 返回自动解包，`SETOF` 表函数保持行数组并支持链式过滤/排序/分页；`options.get` 为兼容官方签名被接受（直连 SQL 始终本地执行），`count` 的 `planned`/`estimated` 模式统一按精确计数执行。
+- `abortSignal` 触发后立即拒绝调用方等待；已发出的底层 SQL 由 `pg` 驱动继续执行至完成（直连无法取消服务端语句）。错误对象保留 PostgREST 的 `message/details/hint/code`。
+
 ### 持久化 Store（`pg/store`）
 
 单表 `cloudfunctionone_kv`（默认，可选 `table`）承载命名空间键值：`namespace + id` 复合主键、`data JSONB`、`expire_at BIGINT`（毫秒）、`updated_at BIGINT`。过期记录在读取与条件更新时视为不存在，`insert` 可接管过期记录，正确性不依赖清理任务。
@@ -477,10 +491,10 @@ RPC 函数（`cb_kv_get`/`set`/`insert`/`update`/`update_where`/`replace_where`/
 
 | 分类 | 方法 |
 |---|---|
-| 注册与登录 | `signUp`、`signInWithPassword`、`signInWithOtp`、`verifyOtp`、`resend`、`signInAnonymously`、`signInWithOAuth`、`signInWithOpenId`、`signInWithCustomTicket`、`signInWithIdToken`、`exchangeCodeForSession` |
+| 注册与登录 | `signUp`、`signInWithPassword`、`signInWithOtp`、`verifyOtp`、`resend`、`signInAnonymously`、`signInWithOAuth`、`signInWithOpenId`、`signInWithPhoneAuth`、`signInWithSAML`、`signInWithSSO`、`signInWithCAS`、`exchangeTicketForSession`、`signInWithCustomTicket`、`signInWithIdToken`、`exchangeCodeForSession` |
 | 会话 | `setSession`、`getSession`、`getUser(jwt?)`、`refreshSession`、`signOut`、`onAuthStateChange`、`getClaims(jwt?)` |
-| 用户与身份源 | `updateUser`、`resetPasswordForEmail`、`linkIdentity`、`unlinkIdentity`、`getUserIdentities` |
-| 多因素 | `auth.mfa`（官方 MFA 子门面，含 enroll/challenge/verify/list/assuranceLevel/unenroll） |
+| 用户与身份源 | `updateUser`、`resetPasswordForEmail`、`reauthenticate`、`linkIdentity`、`unlinkIdentity`、`getUserIdentities` |
+| 票据与多因素 | `createTicket(uid, options?)`（Node 服务端，需客户端提供对应能力）、`auth.mfa`（官方 MFA 子门面，含 enroll/challenge/verify/list/assuranceLevel/unenroll） |
 
 ```ts
 import { AuthService } from 'cloudsdkone'
@@ -509,10 +523,10 @@ Postgres CDC 过滤器 `postgresChangesFilter` 及全部 Realtime 类型（频�
 
 | 接口 | 参数 | 返回值 | 用途 |
 |---|---|---|---|
-| `ai.createModel(model, options?)` | `model: string`（官方 GroupName）, `options?` | `ChatModelInstance` | 创建对话模型 |
-| `ai.createImageModel(provider)` | `provider: string`（如 `hunyuan-image`） | 官方图像模型 | 创建图像生成模型 |
-| `ai.registerFunctionTool(tool)` | 官方函数工具定义 | `void` | 注册可被大模型调用的函数工具 |
-| `ai.registerModel(name, model)` | `name: string`, `model` | `void` | 注册自定义模型 |
+| `ai.createModel(model, options?)` | `model: string`（模型组名，官方示例 `cloudbase`）, `options?` | `ChatModelInstance` | 创建对话模型 |
+| `ai.createImageModel(provider)` | `provider: string`（如 `hunyuan-image`） | `ImageModelInstance` | 创建图像生成模型 |
+| `ai.registerFunctionTool(tool)` | 官方函数工具定义 | `void` | 注册可被大模型调用的函数工具；同一 AI 实例缓存，对后续 `createModel` 生效 |
+| `ai.registerModel(name, model)` | `name: string`, `model` | `void` | 注册自定义模型（官方 AI 页未列，属底层能力透传） |
 | `ai.bot` | — | `BotInstance` | 官方 Bot（Agent）子门面 |
 
 ```ts
@@ -526,22 +540,30 @@ const result = await model.generateText({ model: 'hunyuan-v3', messages: [{ role
 
 ### 关系型门面（RdbService）
 
-`RdbService` 收口 `app.rdb()` 的 PostgREST 表级 CRUD。`from(table)` 返回官方查询构建器，`select` / `insert` / `upsert` / `update` / `delete` 及过滤/修饰符（`eq/neq/gt/gte/lt/lte/in/like/is/order/limit/range/single/maybeSingle`）均沿用官方 API。与第 6 章的 `pg` 直连并存：门面走 SDK，直连走 Node 驱动。
+`RdbService` 收口 `app.rdb()` 的 PostgREST 表级 CRUD 与数据库函数调用。`from(table)` 返回官方查询构建器，`select` / `insert` / `upsert` / `update` / `delete` 及过滤/修饰符（`eq/neq/gt/gte/lt/lte/in/like/is/order/limit/range/single/maybeSingle`）均沿用官方 API。`rpc(functionName, params?, options?)` 返回官方可等待查询对象（支持 `.eq/.order/.limit/.single/.maybeSingle` 等常用链式方法）；本地 SDK 类型未声明 `rdb().rpc()`，门面经运行时守卫后返回官方对象，完整能力可通过 `rdb.client` 访问。与第 6 章的 `pg` 直连并存：门面走 SDK，直连走 Node 驱动。
 
 ```ts
 import { RdbService } from 'cloudsdkone'
 const rdb = new RdbService(app)
 const { data, error } = await rdb.from('notes').select('*').eq('status', 'active').order('createdAt')
+const result = await rdb.rpc('search_notes', { keyword: '云开发' }).eq('status', 'active').limit(10)
 ```
 
 ### 仍直调官方的能力
 
-数据模型、云托管等非六模块能力直接从 `app` 调用：
+云托管等非六模块能力经底层 `app.raw` 调用（本包不封装 `cloudrun` 门面；函数型云托管仍可经 `callFunctionV4({ type: 'cloudrun', ... })` 调用）：
 
 ```ts
-const orm = app.models
-await app.callContainer({ name: 'web', method: 'POST', path: '/deploy', data: {} })
+// 云托管：需在云开发平台为角色配置 CloudrunHttpApiAllow 策略
+const result = await app.raw.callContainer({
+    name: 'web',
+    method: 'POST',
+    path: '/deploy',
+    data: {},
+})
 ```
+
+数据模型模块（`app.models`，对应 `@cloudbase/model`）与文档型实时监听（`collection.watch()`，对应 `@cloudbase/realtime`）已在官方 v4 标记废弃且默认不挂载，本包不提供封装，也不在示例中使用。
 
 官方类型从主入口转出：
 
@@ -552,7 +574,8 @@ import type {
     AuthCapability, DatabaseCapability, FunctionsCapability,
     StorageCapability, RealtimeCapability,
     AuthClientInstance, AIInstance, ChatModelInstance, ImageModelInstance, BotInstance,
-    RealtimeChannel, RdbClient, RdbTableName,
+    RealtimeChannel, RdbClient, RdbTableName, RdbRpcOptions, RdbRpcResponse, RdbRpcQuery,
+    DatabaseConfig,
 } from 'cloudsdkone'
 ```
 
@@ -581,13 +604,14 @@ import type {
 - **Web**：必须使用 `@cloudbase/js-sdk` v4 内置认证；本包 `AuthService` 收口官方 GoTrue 全部方法（登录/会话/用户/身份源/密码/MFA），返回值沿用官方 `{ data, error }`；`adaptSession` / `toOfficialSession` 仅做会话字段口径适配。禁止用云函数自实现登录。
 - **云函数**：Node 端使用 js-sdk v4 的内置 Node 适配器（由本包 `CloudBaseApp` 在 Node 入口初始化），以官方调用者身份 `uid` / `customUserId` 作为授权依据；`openId` / `appId` 仅作微信侧标识，不单独用于授权。`getEndUserInfo` / `queryUserInfo` 的结果不要直接返回客户端。
 - **小程序**：天然免登录，云函数内从调用上下文读取 `WX_OPENID` 等；本包 `getWechatMiniContext` 只读取身份三元组，不读取密钥类变量。
-- **自定义登录**：私钥只放服务端配置 `CloudBaseConfig.credentials`，映射为官方 `private_key` / `private_key_id` / `env_id`；签发 ticket 后才交给可信客户端换票。
+- **自定义登录**：私钥只放服务端配置 `CloudBaseConfig.credentials`，映射为官方 `private_key` / `private_key_id` / `env_id`；签发 ticket 后才交给可信客户端换票。`createTicket` 为 Node 端能力，官方 `@cloudbase/js-sdk` 已将 `jsonwebtoken` 声明为可选依赖；本地类型中该方法挂在 `cloudbase.auth.App` 上，默认 supabase/GoTrue 客户端是否挂载需实测。`AuthService.createTicket` 在客户端未提供该方法时抛 `AUTH_METHOD_NOT_SUPPORTED`，不会静默失败。
 
 ### 云函数调用规范
 
 - 事件函数保持 `exports.main(event, context)` 形态；HTTP 函数监听 9000 端口并附 `scf_bootstrap`。两者不可混用，函数类型创建后不可修改。
 - 从 Web 或云函数调用事件函数使用官方 `callFunction`；调用前用本包 `sanitizeFunctionOptions` 过滤选项，避免本地字段进入底层。
-- `callFunctionV4` 按文档签名返回 `Result<ICallFunctionResponse<T>>`：先判 `error === null`，再读 `data.result`；失败分支用 `CloudBaseSdkError.is()` 收窄可取到 `requestId`。`callback` 是官方第二参数，不作为 `options` 字段传入。
+- `callFunctionV4` 返回 `Result<ICallFunctionResponse<T>>`：先判 `error === null`，再读 `data.result`；响应仅保留官方 `requestId/result/code/message` 四字段，不再附加 `hasResult` 等内部标记；失败分支用 `CloudBaseSdkError.is()` 收窄可取到 `requestId`。`callback` 按本地 `@cloudbase/js-sdk` 签名作为第二参数传入，`options.callback` 会被白名单过滤。
+- `sendTemplateNotification(params, opts?)` 返回官方 `{ result, requestId }` 形态。
 - HTTP 访问是事件函数的网关配置（另由网关管理工具配置），不是 HTTP 函数本身；匿名访问前须确认访问路径已创建且函数安全规则允许。
 - 云函数通过环境变量注入配置，禁止硬编码密钥。本包不封装部署流程，函数创建与部署按 CloudBase MCP 或 CLI 规范执行。
 
@@ -620,12 +644,12 @@ pnpm test
 
 ### 背景
 
-本包是 `cloudfunctionone` 通过 pnpm workspace 引用的内部 SDK。验收要求为「完全遵循 CloudBase Web v4 官方文档、无任何遗漏」，故对六个模块（认证、文档数据库、实时推送、关系型、云存储、AI）全部提供门面，统一实例入口、参数校验与类型转出；消费端只依赖本包，不散落直调官方 API。
+本包是 `cloudfunctionone` 通过 pnpm workspace 引用的内部 SDK，服务于云函数运行时。按 CloudBase Web v4 官方文档对六个模块（认证、文档数据库、实时推送、关系型、云存储、AI）提供门面，统一实例入口、参数校验与类型转出；消费端优先依赖本包，不散落直调官方 API。云托管等按需能力经 `app.raw` 调用，不纳入六模块门面；uni-app / React Native 适配器不在本包范围。
 
 ### 决策
 
-- 六模块门面（AuthService / DatabaseService / RealtimeService / RdbService / BucketStorageService / AIService）统一收口官方实例，方法签名与返回值沿用官方契约，不重复实现官方逻辑。
-- 云存储采用官方 V4 Bucket API（`app.storage.from`），不保留基于已废弃 `uploadFile`/`getTempFileURL`/`deleteFile` 的传统存储与图片处理。
+- 六模块门面（AuthService / DatabaseService / RealtimeService / RdbService / BucketStorageService / AIService）统一收口官方实例，方法签名与返回值沿用官方契约，不重复实现官方逻辑；文档数据库门面不封装官方已废弃的 `collection.watch()`。
+- 云存储采用官方 V4 Bucket API（`app.storage.from`），对象方法签名与官方文档一致，归属前缀通过构造配置 `prefix` 可选启用；不保留基于已废弃 `uploadFile`/`getTempFileURL`/`deleteFile` 的传统存储与图片处理。
 - 会话与选项适配（`adaptSession`/`toOfficialSession` 等）仍由 `adapters` 的纯函数提供，供口径转换使用。
 - Node 专用 PostgreSQL 直连单独放在 `./modules/pg` 入口，与关系型 SDK 门面（`RdbService`）并存：前者走 `pg` 驱动，后者走官方 PostgREST，避免云函数产物拉入 `pg` 驱动。
 - 锁定 `@cloudbase/js-sdk@4.1.0-beta.4`：这是唯一同时具备 rdb/realtime/ai/storage.from 全部 v4 能力的版本；稳定版 4.0.0 缺少这些能力，故暂用 v4 系列最新的预发布版。不引入已停止维护的 `@cloudbase/node-sdk`。
@@ -636,3 +660,4 @@ pnpm test
 - 写入类操作默认不重试，避免重复副作用；重试仅用于网络与系统类瞬时错误。
 - 数据库与存储的最终权限由云端安全规则决定，本包校验只提供前置反馈。
 - 治理 Store 的条件更新必须在单条原子操作内完成，禁止先读后写。
+- 直连版 `PgPostgrest` 以参数化 SQL 复刻官方 `db.from()/db.rpc()` 调用形态，不经过官方 PostgREST HTTP 与 RLS 裁决，权限由数据库连接角色决定；`options.get` 与 `count` 的 `planned`/`estimated` 模式不改变直连执行的语义。

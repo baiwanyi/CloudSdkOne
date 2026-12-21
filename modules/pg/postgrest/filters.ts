@@ -2,16 +2,24 @@
  * PostgREST 过滤器编译器：把全部过滤器编译为参数化 WHERE 片段。
  * 复用约定：列名经 sql.ts 的 escapeIdentifier 转义，值经 $n 占位符传递，操作符走白名单映射；
  * not/or/filter 递归复用同一套简单操作符编译器，共享参数序列避免编号错位。
- * 关键约束：全文搜索配置以 $n 绑定为 regconfig，禁止拼进 SQL；范围操作符固定为 PostgREST 官方映射，
- * in 列表强制解析为数组且拒绝空集，避免生成恒假或非法 SQL。
+ * 关键约束：全文搜索配置同时绑定 to_tsvector 与 tsquery 函数；范围操作符固定为 PostgREST 官方映射；
+ * 关联列（如 categories.name）经上下文提供的 resolveEmbed 编译为 EXISTS 子查询；in 列表拒绝空集。
  */
 
 import { escapeIdentifier } from '../sql'
 import type { PgFilterSpec, PgSimpleFilterOperator } from './types'
 
-/** 编译上下文：累积参数值与占位符编号 */
+/** 嵌入关联的 EXISTS 子查询解析结果 */
+export interface PgEmbedMatch {
+    readonly from: string
+    readonly alias: string
+    readonly join: string
+}
+
+/** 编译上下文：累积参数值与占位符编号，并可选解析嵌入关联列 */
 export interface PgFilterContextImpl {
     values: unknown[]
+    resolveEmbed?: (path: readonly string[]) => PgEmbedMatch | undefined
 }
 
 /** 编译结果：WHERE 片段与是否已产生条件 */
@@ -69,7 +77,7 @@ function compileMembership(context: PgFilterContextImpl, spec: PgFilterSpec & { 
     return `${column(spec.column)} ${operator} ${bind(context, value)}`
 }
 
-/** 编译简单过滤器：按操作符分派到具体 SQL 表达式 */
+/** 编译简单过滤器：按操作符分派到具体 SQL 表达式；关联列编译为 EXISTS 子查询 */
 function compileSimple(context: PgFilterContextImpl, spec: PgFilterSpec & { kind: 'simple' }): string {
     if (spec.operator === 'match') {
         if (typeof spec.value !== 'object' || spec.value === null || Array.isArray(spec.value)) {
@@ -79,6 +87,22 @@ function compileSimple(context: PgFilterContextImpl, spec: PgFilterSpec & { kind
         if (entries.length === 0) throw new Error('match 过滤器需要非空对象')
         const clauses = entries.map(([key, val]) => compileSimple(context, { kind: 'simple', column: key, operator: 'eq', value: val }))
         return `(${clauses.join(' AND ')})`
+    }
+    if (spec.column.includes('.') && context.resolveEmbed !== undefined) {
+        const segments = spec.column.split('.')
+        const embed = context.resolveEmbed(segments)
+        const childColumn = segments.slice(1).join('.')
+        if (embed !== undefined && childColumn.length > 0) {
+            const childContext: PgFilterContextImpl = { values: context.values }
+            const childCondition = compileSimple(childContext, {
+                kind: 'simple',
+                column: childColumn,
+                operator: spec.operator,
+                value: spec.value,
+                ...(spec.options === undefined ? {} : { options: spec.options }),
+            })
+            return `EXISTS (SELECT 1 FROM ${embed.from} AS ${embed.alias} WHERE ${embed.join} AND ${childCondition})`
+        }
     }
     const col = column(spec.column)
     switch (spec.operator) {
@@ -90,7 +114,12 @@ function compileSimple(context: PgFilterContextImpl, spec: PgFilterSpec & { kind
         case 'lte': return `${col} <= ${bind(context, spec.value)}`
         case 'like': return `${col} LIKE ${bind(context, spec.value)}`
         case 'ilike': return `${col} ILIKE ${bind(context, spec.value)}`
-        case 'is': return spec.value === null ? `${col} IS NULL` : `${col} IS ${bind(context, spec.value)}`
+        case 'is': {
+            if (spec.value === null) return `${col} IS NULL`
+            if (spec.value === true) return `${col} IS TRUE`
+            if (spec.value === false) return `${col} IS FALSE`
+            throw new Error('is 过滤器的值只能是 null、true 或 false')
+        }
         case 'in': {
             const values = normalizeInValues(spec.value)
             if (values.length === 0) throw new Error('in 过滤器需要非空数组')
@@ -106,7 +135,7 @@ function compileSimple(context: PgFilterContextImpl, spec: PgFilterSpec & { kind
             const fn = type === 'phrase' ? 'phraseto_tsquery' : type === 'websearch' ? 'websearch_to_tsquery' : 'plainto_tsquery'
             const configPlaceholder = bind(context, config)
             const queryPlaceholder = bind(context, spec.value)
-            return `to_tsvector(${configPlaceholder}::regconfig, ${col}) @@ ${fn}(${queryPlaceholder})`
+            return `to_tsvector(${configPlaceholder}::regconfig, ${col}) @@ ${fn}(${configPlaceholder}::regconfig, ${queryPlaceholder})`
         }
         case 'rangeGt': return `${col} >> ${bind(context, spec.value)}`
         case 'rangeGte': return `${col} &> ${bind(context, spec.value)}`
@@ -117,7 +146,7 @@ function compileSimple(context: PgFilterContextImpl, spec: PgFilterSpec & { kind
     }
 }
 
-/** 编译原始操作符字符串（供 not/or/filter 复用）：剥离 not. 前缀并返回取反标记 */
+/** 编译原始操作符字符串（供 filter 复用）：剥离 not. 前缀并返回取反标记 */
 function compileRaw(context: PgFilterContextImpl, columnName: string, operator: string, value: unknown): string {
     const normalized = operator.trim().toLowerCase()
     const isNegated = normalized.startsWith('not.')
@@ -128,22 +157,78 @@ function compileRaw(context: PgFilterContextImpl, columnName: string, operator: 
     return isNegated ? `NOT (${text})` : text
 }
 
+/** 判断括号是否整体包裹字符串（忽略首尾空白） */
+function isWrappedByParentheses(raw: string): boolean {
+    if (!raw.startsWith('(') || !raw.endsWith(')')) return false
+    let depth = 0
+    for (let index = 0; index < raw.length; index += 1) {
+        const char = raw[index]
+        if (char === '(') depth += 1
+        else if (char === ')') depth -= 1
+        if (depth === 0 && index < raw.length - 1) return false
+    }
+    return depth === 0
+}
+
+/** 按顶层逗号切分 or 表达式（括号内逗号不切分） */
+function splitTopLevelConditions(raw: string): string[] {
+    const parts: string[] = []
+    let depth = 0
+    let start = 0
+    for (let index = 0; index < raw.length; index += 1) {
+        const char = raw[index]
+        if (char === '(') depth += 1
+        else if (char === ')') depth -= 1
+        else if (char === ',' && depth === 0) {
+            parts.push(raw.slice(start, index).trim())
+            start = index + 1
+        }
+    }
+    parts.push(raw.slice(start).trim())
+    return parts.filter((part) => part.length > 0)
+}
+
+/** 解析单条 or 条件：column[.not].operator.value（值可含点与括号列表） */
+function parseOrCondition(part: string): { column: string; operator: string; negated: boolean; value: string } {
+    const firstDot = part.indexOf('.')
+    if (firstDot <= 0) throw new Error(`非法的 or 条件：${part}`)
+    const columnName = part.slice(0, firstDot).trim()
+    let rest = part.slice(firstDot + 1)
+    let negated = false
+    if (rest.startsWith('not.')) {
+        negated = true
+        rest = rest.slice(4)
+    }
+    const secondDot = rest.indexOf('.')
+    if (secondDot <= 0) throw new Error(`非法的 or 条件：${part}`)
+    const operator = rest.slice(0, secondDot).trim()
+    const value = rest.slice(secondDot + 1)
+    return { column: columnName, operator, negated, value }
+}
+
 /** 编译 or：逗号分隔的 列.操作符.值 表达式，用 OR 连接 */
 function compileOr(context: PgFilterContextImpl, spec: PgFilterSpec & { kind: 'or' }): string {
-    const raw = spec.filters.trim()
+    let raw = spec.filters.trim()
     if (raw.length === 0) throw new Error('or 过滤器需要非空表达式')
-    const parts = raw.split(',').map((item) => item.trim()).filter((item) => item.length > 0)
+    if (isWrappedByParentheses(raw)) raw = raw.slice(1, -1).trim()
+    const parts = splitTopLevelConditions(raw)
     if (parts.length === 0) throw new Error('or 过滤器需要至少一个条件')
     const clauses = parts.map((part): string => {
-        const segments = part.split('.')
-        if (segments.length < 2) throw new Error(`非法的 or 条件：${part}`)
-        const columnName = segments[0] ?? ''
-        const operator = segments[1] ?? ''
-        const value = segments.slice(2).join('.')
-        const resolved = resolveOperator(operator)
-        if (resolved === undefined) throw new Error(`不支持的 or 操作符：${operator}`)
-        const qualifiedColumn = spec.referencedTable === undefined ? columnName : `${spec.referencedTable}.${columnName}`
-        return compileSimple(context, { kind: 'simple', column: qualifiedColumn, operator: resolved, value })
+        const parsed = parseOrCondition(part)
+        const resolved = resolveOperator(parsed.operator)
+        if (resolved === undefined) throw new Error(`不支持的 or 操作符：${parsed.operator}`)
+        const qualifiedColumn = spec.referencedTable === undefined
+            ? parsed.column
+            : `${spec.referencedTable}.${parsed.column}`
+        let value: unknown = parsed.value
+        if (resolved === 'is') {
+            const literal = parsed.value.trim().toLowerCase()
+            if (literal === 'null') value = null
+            else if (literal === 'true') value = true
+            else if (literal === 'false') value = false
+        }
+        const condition = compileSimple(context, { kind: 'simple', column: qualifiedColumn, operator: resolved, value })
+        return parsed.negated ? `NOT (${condition})` : condition
     })
     return `(${clauses.join(' OR ')})`
 }
@@ -172,7 +257,7 @@ export function compileFilters(specs: readonly PgFilterSpec[], context: PgFilter
     return { text: clauses.join(' AND '), hasCondition: clauses.length > 0 }
 }
 
-/** 创建空的参数上下文 */
-export function createFilterContext(): PgFilterContextImpl {
-    return { values: [] }
+/** 创建空的参数上下文（可选注入嵌入关联解析器） */
+export function createFilterContext(resolveEmbed?: (path: readonly string[]) => PgEmbedMatch | undefined): PgFilterContextImpl {
+    return resolveEmbed === undefined ? { values: [] } : { values: [], resolveEmbed }
 }

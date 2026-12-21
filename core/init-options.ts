@@ -32,10 +32,10 @@ export function buildInitOptions(
     memoryStorage: MemoryStorage,
 ): InitOptions {
     const options: InitOptions = {
-        env: config.env,
+        ...(config.env ? { env: config.env } : {}),
         ...(config.region ? { region: config.region } : {}),
         ...(config.timeout !== undefined ? { timeout: config.timeout } : {}),
-        persistence: config.auth?.persistence ?? 'none',
+        persistence: config.persistence ?? 'local',
     }
     Reflect.set(options, 'storage', memoryStorage)
     if (config.secretId) Reflect.set(options, 'secretId', config.secretId)
@@ -52,9 +52,12 @@ export function buildInitOptions(
     Reflect.set(options, 'endPointMode', config.endPointMode ?? 'GATEWAY')
     if (config.authMode) Reflect.set(options, 'authMode', config.authMode)
     if (config.throw !== undefined) Reflect.set(options, 'throw', config.throw)
+    if (config.debug !== undefined) Reflect.set(options, 'debug', config.debug)
+    if (config.useWxCloud !== undefined) Reflect.set(options, 'useWxCloud', config.useWxCloud)
     const authOptions: Record<string, unknown> = {
         detectSessionInUrl: config.auth?.detectSessionInUrl ?? true,
     }
+    if (config.auth?.persistSession !== undefined) authOptions['persistSession'] = config.auth.persistSession
     if (config.auth?.autoRefreshToken !== undefined) authOptions['autoRefreshToken'] = config.auth.autoRefreshToken
     if (config.auth?.flowType !== undefined) authOptions['flowType'] = config.auth.flowType
     if (config.auth?.emitEvent !== undefined) authOptions['emitEvent'] = config.auth.emitEvent

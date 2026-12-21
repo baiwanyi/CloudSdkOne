@@ -1,13 +1,14 @@
 /**
  * PostgREST select 表达式解析与投影生成：支持列、别名、星号、嵌入关联、!inner、外键消歧与 count。
- * 复用约定：解析为 AST 后由 compileSelect 统一生成投影，关联表外键经注入的关系配置提供，
- * 不臆测数据库外键；列名与表名经 escapeIdentifier 转义，禁止外部字符串直接拼进 SQL。
- * 关键约束：顶层逗号按括号深度切分，避免嵌套嵌入被误拆；未知关联因缺少关系配置直接报错；
- * 嵌入内部不接受星号（需显式列名以生成 JSON 键），!inner 通过 EXISTS 约束父表行。
+ * 复用约定：解析为 AST 后由 compileSelect 统一生成投影，关联表外键可经注入关系或从 pg_constraint 自动读取；
+ * 列名与表名经 escapeIdentifier 转义，禁止外部字符串直接拼进 SQL。
+ * 关键约束：顶层逗号按括号深度切分，避免嵌套嵌入被误拆；嵌入内部星号生成 to_jsonb 行对象；
+ * 引用表排序与 limit/range 修饰符作用在嵌入子查询内；!inner 通过 EXISTS 约束父表行。
  */
 
 import { escapeIdentifier } from '../sql'
 import type { PgFilterContextImpl } from './filters'
+import type { PgPostgrestExecutor } from './types'
 
 /** 关联关系配置：子表外键指向父表的被引用列 */
 export interface PgPostgrestRelation {
@@ -15,11 +16,32 @@ export interface PgPostgrestRelation {
     readonly foreignKey: string
     readonly referencedColumn: string
     readonly parentTable?: string
+    /** 外键约束名（用于 !constraint 消歧） */
+    readonly constraint?: string
 }
 
 /** 关联关系表：按子表名索引，同名多关系以数组提供 */
 export interface PgPostgrestRelationMap {
     readonly [table: string]: PgPostgrestRelation | readonly PgPostgrestRelation[]
+}
+
+/** 嵌入关联的排序项 */
+export interface PgEmbedOrder {
+    readonly column: string
+    readonly ascending: boolean
+    readonly nullsFirst?: boolean
+}
+
+/** 嵌入关联的修饰符（排序与分页） */
+export interface PgEmbedModifier {
+    readonly orders?: readonly PgEmbedOrder[]
+    readonly limit?: number
+    readonly offset?: number
+}
+
+/** 外键关系懒加载器：从 pg_constraint 自动发现外键关系并缓存 */
+export interface PgRelationLoader {
+    load(): Promise<PgPostgrestRelationMap>
 }
 
 /** select 抽象语法节点 */
@@ -120,8 +142,19 @@ export function parseSelect(input: string | undefined): PgSelectNode[] {
     return splitTopLevel(input).map(parseSelectItem)
 }
 
+/** 递归收集 select 中引用的全部嵌入表名 */
+export function collectEmbedTables(nodes: readonly PgSelectNode[]): string[] {
+    const tables = new Set<string>()
+    for (const node of nodes) {
+        if (node.kind !== 'embed') continue
+        tables.add(node.table)
+        for (const child of collectEmbedTables(node.children)) tables.add(child)
+    }
+    return [...tables]
+}
+
 /** 按表名与可选外键约束从关系配置中选取唯一关系 */
-function resolveRelation(
+export function resolveRelation(
     map: PgPostgrestRelationMap | undefined,
     table: string,
     fkey: string | undefined,
@@ -129,9 +162,12 @@ function resolveRelation(
 ): PgPostgrestRelation {
     const raw = map?.[table]
     const candidates = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw]
+    const sameParent = candidates.filter((item) => item.parentTable === undefined || item.parentTable === parentTable)
+    const pool = sameParent.length > 0 ? sameParent : candidates
     const filtered = fkey === undefined
-        ? candidates
-        : candidates.filter((item) => item.foreignKey === fkey || item.parentTable === fkey)
+        ? pool
+        : pool.filter((item) => item.foreignKey === fkey || item.parentTable === fkey
+            || item.constraint === fkey || `${parentTable}_${item.foreignKey}_fkey` === fkey)
     if (filtered.length === 0) {
         throw new Error(`缺少关联 ${parentTable} -> ${table} 的外键配置`)
     }
@@ -141,6 +177,50 @@ function resolveRelation(
     const relation = filtered[0]
     if (relation === undefined) throw new Error(`关联 ${parentTable} -> ${table} 的外键配置无效`)
     return relation
+}
+
+/** 从 pg_constraint 读取外键关系并映射为关系表 */
+async function loadForeignKeys(executor: PgPostgrestExecutor): Promise<PgPostgrestRelationMap> {
+    try {
+        const result = await executor.query(
+            `SELECT con.conname AS constraint_name, child.relname AS child_table, parent.relname AS parent_table, att2.attname AS child_column, att1.attname AS parent_column FROM pg_constraint con JOIN pg_class child ON child.oid = con.conrelid JOIN pg_class parent ON parent.oid = con.confrelid JOIN pg_attribute att1 ON att1.attrelid = con.confrelid AND att1.attnum = con.confkey[1] JOIN pg_attribute att2 ON att2.attrelid = con.conrelid AND att2.attnum = con.conkey[1] WHERE con.contype = 'f'`,
+            [],
+        )
+        const map: Record<string, PgPostgrestRelation[]> = {}
+        for (const row of result.rows) {
+            const childTable = row['child_table']
+            const parentTable = row['parent_table']
+            const childColumn = row['child_column']
+            const parentColumn = row['parent_column']
+            const constraint = row['constraint_name']
+            if (typeof childTable !== 'string' || typeof parentTable !== 'string'
+                || typeof childColumn !== 'string' || typeof parentColumn !== 'string') continue
+            const relation: PgPostgrestRelation = {
+                table: childTable,
+                foreignKey: childColumn,
+                referencedColumn: parentColumn,
+                parentTable,
+                ...(typeof constraint === 'string' ? { constraint } : {}),
+            }
+            const existing = map[childTable] ?? []
+            existing.push(relation)
+            map[childTable] = existing
+        }
+        return map
+    } catch {
+        return {}
+    }
+}
+
+/** 创建外键关系懒加载器（首次调用查询系统目录，结果缓存） */
+export function createRelationLoader(executor: PgPostgrestExecutor): PgRelationLoader {
+    let cache: Promise<PgPostgrestRelationMap> | null = null
+    return {
+        load(): Promise<PgPostgrestRelationMap> {
+            if (cache === null) cache = loadForeignKeys(executor)
+            return cache
+        },
+    }
 }
 
 /** 生成已转义的子查询别名：基于调用方传入的序号 */
@@ -153,6 +233,26 @@ function jsonKey(key: string): string {
     return `'${key.replace(/'/gu, "''")}'`
 }
 
+/** 生成嵌入排序子句：列名带引用别名 */
+function buildEmbedOrderClause(alias: string, orders: readonly PgEmbedOrder[] | undefined): string {
+    if (orders === undefined || orders.length === 0) return ''
+    const clauses = orders.map((order) => {
+        const dir = order.ascending ? 'ASC' : 'DESC'
+        const nulls = order.nullsFirst === undefined ? '' : order.nullsFirst ? ' NULLS FIRST' : ' NULLS LAST'
+        return `${alias}.${escapeIdentifier(order.column)} ${dir}${nulls}`
+    })
+    return ` ORDER BY ${clauses.join(', ')}`
+}
+
+/** 生成嵌入分页子句 */
+function buildEmbedPagingClause(modifier: PgEmbedModifier | undefined): string {
+    if (modifier === undefined) return ''
+    let sql = ''
+    if (modifier.limit !== undefined) sql += ` LIMIT ${String(modifier.limit)}`
+    if (modifier.offset !== undefined) sql += ` OFFSET ${String(modifier.offset)}`
+    return sql
+}
+
 /** 生成嵌入关联的 JSON 子查询投影 */
 function compileEmbed(
     node: Extract<PgSelectNode, { kind: 'embed' }>,
@@ -161,6 +261,7 @@ function compileEmbed(
     parentAlias: string,
     parentTable: string,
     aliasIndex: { value: number },
+    modifiers: ReadonlyMap<string, PgEmbedModifier> | undefined,
 ): { field: PgSelectField; innerCondition?: string } {
     const relation = resolveRelation(map, node.table, node.fkey, parentTable)
     const childAlias = subAlias(aliasIndex.value)
@@ -169,18 +270,37 @@ function compileEmbed(
     const foreignKey = escapeIdentifier(relation.foreignKey)
     const referencedColumn = escapeIdentifier(relation.referencedColumn)
     const joinPredicate = `${childAlias}.${foreignKey} = ${parentAlias}.${referencedColumn}`
+    const key = node.alias ?? node.table
+    const modifier = modifiers?.get(key)
 
     if (node.countOnly) {
         const subquery = `(SELECT count(*) FROM ${childTable} AS ${childAlias} WHERE ${joinPredicate})`
-        return { field: { key: node.alias ?? node.table, expression: `(SELECT jsonb_build_object('count', ${subquery}))` } }
+        return { field: { key, expression: `(SELECT jsonb_build_object('count', ${subquery}))` } }
     }
 
-    const childProjection = compileSelect(node.children, context, map, childAlias, node.table, aliasIndex)
-    const objectFields = childProjection.fields.map((field) => `${jsonKey(field.key)}, ${field.expression}`)
-    const objectExpression = `jsonb_build_object(${objectFields.join(', ')})`
-    const aggregate = `COALESCE(jsonb_agg(${objectExpression}), '[]'::jsonb)`
-    const subquery = `(SELECT ${aggregate} FROM ${childTable} AS ${childAlias} WHERE ${joinPredicate})`
-    const field: PgSelectField = { key: node.alias ?? node.table, expression: subquery }
+    const isStar = node.children.length === 1 && node.children[0]?.kind === 'star'
+    let objectExpression: string
+    if (isStar) {
+        objectExpression = `to_jsonb(${childAlias})`
+    } else {
+        const childProjection = compileSelect(node.children, context, map, childAlias, node.table, aliasIndex, modifiers)
+        const objectFields = childProjection.fields.map((field) => `${jsonKey(field.key)}, ${field.expression}`)
+        objectExpression = `jsonb_build_object(${objectFields.join(', ')})`
+    }
+
+    const aggregateOrder = buildEmbedOrderClause(childAlias, modifier?.orders)
+    const paging = buildEmbedPagingClause(modifier)
+    let subquery: string
+    if (paging.length > 0) {
+        const innerAlias = subAlias(aliasIndex.value)
+        aliasIndex.value += 1
+        const innerJoin = `${innerAlias}.${foreignKey} = ${parentAlias}.${referencedColumn}`
+        const innerOrder = buildEmbedOrderClause(innerAlias, modifier?.orders)
+        subquery = `(SELECT COALESCE(jsonb_agg(${objectExpression}${aggregateOrder}), '[]'::jsonb) FROM (SELECT * FROM ${childTable} AS ${innerAlias} WHERE ${innerJoin}${innerOrder}${paging}) AS ${childAlias})`
+    } else {
+        subquery = `(SELECT COALESCE(jsonb_agg(${objectExpression}${aggregateOrder}), '[]'::jsonb) FROM ${childTable} AS ${childAlias} WHERE ${joinPredicate})`
+    }
+    const field: PgSelectField = { key, expression: subquery }
 
     if (!node.inner) return { field }
     const innerCondition = `EXISTS (SELECT 1 FROM ${childTable} AS ${childAlias} WHERE ${joinPredicate})`
@@ -195,6 +315,7 @@ function compileEmbed(
  * @param parentAlias 父表别名
  * @param parentTable 父表名
  * @param aliasIndex 子查询别名序号
+ * @param modifiers 按嵌入键（别名或表名）索引的排序与分页修饰符
  * @returns 投影列、字段与 !inner 条件
  */
 export function compileSelect(
@@ -204,14 +325,15 @@ export function compileSelect(
     parentAlias: string,
     parentTable: string,
     aliasIndex: { value: number } = { value: 0 },
+    modifiers?: ReadonlyMap<string, PgEmbedModifier>,
 ): PgSelectProjection {
     const columns: string[] = []
     const fields: PgSelectField[] = []
     const innerConditions: string[] = []
     for (const node of nodes) {
         if (node.kind === 'star') {
-            columns.push(`${parentAlias}.*`)
             if (nodes.length !== 1) throw new Error('星号只能单独使用')
+            columns.push(`${parentAlias}.*`)
             fields.push({ key: '*', expression: `${parentAlias}.*` })
             continue
         }
@@ -222,7 +344,7 @@ export function compileSelect(
             fields.push({ key, expression })
             continue
         }
-        const result = compileEmbed(node, context, map, parentAlias, parentTable, aliasIndex)
+        const result = compileEmbed(node, context, map, parentAlias, parentTable, aliasIndex, modifiers)
         columns.push(`${result.field.expression} AS ${escapeIdentifier(result.field.key)}`)
         fields.push(result.field)
         if (result.innerCondition !== undefined) innerConditions.push(result.innerCondition)
