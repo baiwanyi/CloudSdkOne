@@ -22,12 +22,16 @@ export class CloudBaseSdkError extends Error {
         message: string,
         options?: { isProduction?: boolean; cause?: unknown; requestId?: string },
     ) {
-        super(message, options?.cause === undefined ? undefined : { cause: options.cause })
+        // 构造时即按生产标记泛化 message，避免上层直接读 .message / String(error) 泄露底层明细；
+        // 原始错误保留在 cause 中供内部日志排查，不随对外属性暴露。
+        const isProduction = options?.isProduction ?? isProductionEnv()
+        const safeMessage = isProduction ? '服务器内部错误' : message
+        super(safeMessage, options?.cause === undefined ? undefined : { cause: options.cause })
         this.name = 'CloudBaseSdkError'
         this.code = code
         this.category = category
         this.requestId = options?.requestId
-        this.isProduction = options?.isProduction ?? isProductionEnv()
+        this.isProduction = isProduction
     }
 
     /** 序列化为统一响应，生产环境剔除堆栈并泛化明细 */

@@ -44,6 +44,20 @@ export function isPrivateIpv6(groups: number[]): boolean {
     if ((first & 0xfe00) === 0xfc00) return true
     if ((first & 0xffc0) === 0xfe80 || (first & 0xffc0) === 0xfec0) return true
     if (first === 0x64 && second === 0xff9b) return true
+    // 6to4（2002::/16）：第 2、3 组直接内嵌 IPv4，需还原后判定是否为内网
+    if (first === 0x2002 && second !== undefined && third !== undefined) {
+        const embedded = `${(second >> 8) & 0xff}.${second & 0xff}.${(third >> 8) & 0xff}.${third & 0xff}`
+        if (isPrivateIPv4(embedded)) return true
+    }
+    // Teredo（2001::/32）：第 3、4 组为直接编码的 server IPv4，第 5、6 组为取反编码的 client IPv4
+    if (first === 0x2001 && second === 0) {
+        const toIpv4 = (high: number, low: number): string =>
+            `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`
+        if (third !== undefined && fourth !== undefined && isPrivateIPv4(toIpv4(third, fourth))) return true
+        if (fifth !== undefined && sixth !== undefined) {
+            if (isPrivateIPv4(toIpv4((~fifth) & 0xffff, (~sixth) & 0xffff))) return true
+        }
+    }
     if (first === 0 && second === 0 && third === 0 && fourth === 0) {
         if (fifth === 0 && sixth === 0xffff) return isPrivateIPv4(ipv6TailToIpv4(groups))
         if (fifth === 0 && sixth === 0) return isPrivateIPv4(ipv6TailToIpv4(groups))

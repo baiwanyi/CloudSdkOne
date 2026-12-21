@@ -16,6 +16,10 @@
         "./modules/*": "./modules/*.ts",
         "./modules/pg": "./modules/pg/index.ts",
         "./modules/pg/postgrest": "./modules/pg/postgrest/index.ts",
+        "./modules/ai": "./modules/ai/index.ts",
+        "./modules/auth": "./modules/auth/index.ts",
+        "./modules/rdb": "./modules/rdb/index.ts",
+        "./modules/realtime": "./modules/realtime/index.ts",
         "./modules/database": "./modules/database/index.ts",
         "./modules/storage": "./modules/storage/index.ts",
         "./modules/pg/store": "./modules/pg/store/index.ts",
@@ -26,7 +30,11 @@
     },
     "scripts": {
         "typecheck": "tsc --noEmit",
-        "test": "vitest run --reporter=verbose"
+        "test": "vitest run --reporter=verbose",
+        "lint": "oxlint -c .oxlintrc.json . --deny-warnings",
+        "format:check": "prettier --check .",
+        "format": "prettier --write .",
+        "verify": "pnpm run typecheck && pnpm run lint && pnpm run test"
     },
     "dependencies": {
         "@cloudbase/js-sdk": "4.1.0-beta.4",
@@ -44,6 +52,8 @@
     "devDependencies": {
         "@types/node": "^26.6.11",
         "@types/pg": "^8.23.1",
+        "oxlint": "^1.98.0",
+        "prettier": "^3.10.3",
         "typescript": "^7.1.2",
         "vitest": "^5.1.2"
     }

@@ -8,6 +8,9 @@
 import { CloudBaseSdkError, NETWORK_ERROR_CODES } from './errors'
 import { isRecord } from './guards'
 
+/** 重试次数硬上限：防止误配超大 maxRetries 导致单次请求长时间占用执行资源 */
+const MAX_RETRIES_LIMIT = 10
+
 /** 判断错误是否值得重试：仅网络/系统类与常见连接错误 */
 export function isRetryable(error: unknown): boolean {
     if (CloudBaseSdkError.is(error)) {
@@ -46,20 +49,69 @@ function safeShouldRetry(shouldRetry: (error: unknown) => boolean, error: unknow
     }
 }
 
-/** 给单次尝试附加总时限，超时后不再等待该尝试 */
-async function withDeadline<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+/** 判断信号是否已中止，独立的函数形态避免控制流收窄影响重试循环内的复查 */
+function isAborted(signal: AbortSignal | undefined): boolean {
+    return signal !== undefined && signal.aborted
+}
+
+/** 把取消信号归一为 SDK 错误，reason 沿用调用方传入值 */
+function abortError(signal: AbortSignal): CloudBaseSdkError {
+    return CloudBaseSdkError.from(signal.reason)
+}
+
+/** 可取消的等待：signal 触发时立即清除定时器并拒绝，不等退避结束 */
+async function cancellableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted === true) throw abortError(signal)
+    if (ms <= 0) return
+    await new Promise<void>((resolve, reject) => {
+        let onAbort: (() => void) | undefined
+        const timer = setTimeout(() => {
+            if (signal !== undefined && onAbort !== undefined) signal.removeEventListener('abort', onAbort)
+            resolve()
+        }, ms)
+        if (signal !== undefined) {
+            onAbort = (): void => {
+                clearTimeout(timer)
+                reject(abortError(signal))
+            }
+            signal.addEventListener('abort', onAbort, { once: true })
+            // 注册监听期间可能已发生 abort，补查一次避免漏判
+            if (signal.aborted) {
+                clearTimeout(timer)
+                signal.removeEventListener('abort', onAbort)
+                reject(abortError(signal))
+            }
+        }
+    })
+}
+
+/**
+ * 给单次尝试附加总时限与取消信号：任一触发都立即拒绝调用方的等待。
+ * 底层 Promise 可能仍在运行，但不会阻塞重试编排返回。
+ */
+async function withDeadline<T>(promise: Promise<T>, timeoutMs: number | undefined, signal?: AbortSignal): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined
+    let onAbort: (() => void) | undefined
     try {
         return await Promise.race([
             promise,
             new Promise<never>((_, reject) => {
-                timer = setTimeout(() => {
-                    reject(new CloudBaseSdkError('RETRY_TIMEOUT', 'system', '重试总超时'))
-                }, timeoutMs)
+                if (timeoutMs !== undefined) {
+                    timer = setTimeout(() => {
+                        reject(new CloudBaseSdkError('RETRY_TIMEOUT', 'system', '重试总超时'))
+                    }, timeoutMs)
+                }
+                if (signal !== undefined) {
+                    onAbort = (): void => reject(abortError(signal))
+                    signal.addEventListener('abort', onAbort, { once: true })
+                    // 注册监听期间可能已发生 abort，补查一次避免漏判
+                    if (signal.aborted) reject(abortError(signal))
+                }
             }),
         ])
     } finally {
         if (timer !== undefined) clearTimeout(timer)
+        if (signal !== undefined && onAbort !== undefined) signal.removeEventListener('abort', onAbort)
     }
 }
 
@@ -76,7 +128,9 @@ interface NormalizedRetryOptions {
 /** 归一化重试选项：非有限值回退默认值，deadline 为绝对时间戳 */
 function normalizeRetryOptions(options?: RetryOptions): NormalizedRetryOptions {
     const requestedRetries = options?.maxRetries ?? 3
-    const maxRetries = Number.isFinite(requestedRetries) ? Math.max(0, Math.floor(requestedRetries)) : 3
+    const maxRetries = Number.isFinite(requestedRetries)
+        ? Math.min(MAX_RETRIES_LIMIT, Math.max(0, Math.floor(requestedRetries)))
+        : 3
     const requestedInitial = options?.initialDelayMs ?? 200
     const initialDelayMs = Number.isFinite(requestedInitial) ? Math.max(0, requestedInitial) : 200
     const requestedMax = options?.maxDelayMs ?? 10000
@@ -110,18 +164,19 @@ export async function withRetry<T>(fn: () => Promise<T>, options?: RetryOptions)
         try {
             const remaining = deadline - Date.now()
             if (remaining <= 0) throw lastError
-            return deadline === Number.POSITIVE_INFINITY
-                ? await fn()
-                : await withDeadline(fn(), remaining)
+            return await withDeadline(
+                fn(),
+                deadline === Number.POSITIVE_INFINITY ? undefined : remaining,
+                signal,
+            )
         } catch (error) {
             lastError = error
+            if (isAborted(signal)) throw abortError(signal as AbortSignal)
             if (attempt === maxRetries || Date.now() >= deadline) break
             if (!safeShouldRetry(shouldRetry, error)) break
             const ceiling = Math.min(initialDelayMs * 2 ** attempt, maxDelayMs)
             const delay = Math.round(Math.random() * ceiling)
-            await new Promise<void>((resolve) => {
-                setTimeout(resolve, Math.min(delay, Math.max(0, deadline - Date.now())))
-            })
+            await cancellableDelay(Math.min(delay, Math.max(0, deadline - Date.now())), signal)
         }
     }
     throw CloudBaseSdkError.from(lastError)

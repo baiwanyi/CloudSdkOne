@@ -12,6 +12,7 @@ import {
     type PgKvStoreOptions,
     type PgKvWriteOptions,
 } from './types'
+import { createConfigError } from '../errors'
 import { escapeIdentifier } from '../sql'
 
 /** JSONB 字段名白名单：字段名来自代码常量，仍校验后再作为参数传入 */
@@ -32,7 +33,7 @@ function bind(params: unknown[], value: unknown): string {
 function serialize(record: Record<string, unknown>): string {
     const text = JSON.stringify(record)
     if (typeof text !== 'string') {
-        throw new Error('写入值无法序列化为 JSON')
+        throw createConfigError('写入值无法序列化为 JSON')
     }
     return text
 }
@@ -40,21 +41,21 @@ function serialize(record: Record<string, unknown>): string {
 /** 校验命名空间与主键非空 */
 function assertKey(namespace: string, id: string): void {
     if (namespace.length === 0 || id.length === 0) {
-        throw new Error('namespace 与 id 不能为空')
+        throw createConfigError('namespace 与 id 不能为空')
     }
 }
 
 /** 校验字段名：必须是合法标识符，再以参数形式送入 JSONB 函数 */
 function assertField(field: string): void {
     if (!FIELD_NAME_PATTERN.test(field)) {
-        throw new Error(`非法字段名：${field}`)
+        throw createConfigError(`非法字段名：${field}`)
     }
 }
 
 /** 校验数值参数为有限数字 */
 function assertFiniteNumber(value: number, label: string): void {
     if (!Number.isFinite(value)) {
-        throw new Error(`${label} 必须是有限数字`)
+        throw createConfigError(`${label} 必须是有限数字`)
     }
 }
 
@@ -64,7 +65,7 @@ function normalizeExpireAt(options: PgKvWriteOptions | undefined): number | null
     const value = options.expireAt
     if (value === null) return null
     if (typeof value === 'number' && Number.isFinite(value)) return value
-    throw new Error('expireAt 必须是有限数字或 null')
+    throw createConfigError('expireAt 必须是有限数字或 null')
 }
 
 /** 构造 SET 子句中的过期列赋值：未指定 expireAt 时不改动原值 */
@@ -77,7 +78,7 @@ function bindExpireSet(params: unknown[], options: PgKvWriteOptions | undefined)
 /** 收窄存储记录 data 列：非对象视为数据损坏直接抛错 */
 function readData(value: unknown): Record<string, unknown> {
     if (!isRecord(value)) {
-        throw new Error('存储记录 data 不是对象')
+        throw createConfigError('存储记录 data 不是对象')
     }
     return value
 }
@@ -341,7 +342,7 @@ export function createPgKvStore(options: PgKvStoreOptions): PgKvStore {
 
     async function removeExpired(limit: number): Promise<number> {
         if (!Number.isSafeInteger(limit) || limit <= 0) {
-            throw new Error('limit 必须是正整数')
+            throw createConfigError('limit 必须是正整数')
         }
         const params: unknown[] = []
         const sql = `DELETE FROM ${table} WHERE ctid IN (SELECT ctid FROM ${table} WHERE expire_at IS NOT NULL AND expire_at <= ${bind(params, clock())} LIMIT ${bind(params, limit)}) RETURNING id`

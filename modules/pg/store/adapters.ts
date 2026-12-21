@@ -7,6 +7,7 @@
  */
 import type { AccessTokenStore, CircuitStore, IdempotencyStore, LockoutStore, QuotaStore, TaskLockStore } from '../../../contracts'
 import type { PgKvStore, PgKvWriteOptions } from './types'
+import { createConfigError } from '../errors'
 
 /** 从业务记录中提取 expireAt 作为 TTL 列同步值：未出现该字段时不改动过期时间 */
 function expireOptionOf(record: Record<string, unknown>): PgKvWriteOptions | undefined {
@@ -112,16 +113,16 @@ export interface PgWindowLimiter {
 export function createPgWindowLimiter(kv: PgKvStore, options: PgWindowLimiterOptions): PgWindowLimiter {
     const { namespace, windowMs, limit } = options
     if (!Number.isFinite(windowMs) || windowMs <= 0) {
-        throw new Error('windowMs 必须是正数')
+        throw createConfigError('windowMs 必须是正数')
     }
     if (!Number.isSafeInteger(limit) || limit <= 0) {
-        throw new Error('limit 必须是正整数')
+        throw createConfigError('limit 必须是正整数')
     }
     const clock = options.now ?? ((): number => Date.now())
     return {
         consume: async (key: string): Promise<boolean> => {
             if (key.length === 0) {
-                throw new Error('限流键不能为空')
+                throw createConfigError('限流键不能为空')
             }
             const now = clock()
             const slotStart = now - (now % windowMs)

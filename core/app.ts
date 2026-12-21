@@ -14,12 +14,34 @@ import { clearAllMemoryStorage, createMemoryStorage } from './memory-storage'
 import { toSdkContext } from './wechat-context'
 import type { CloudBaseConfig, DatabaseConfig, ICallFunctionResponse, ISendTemplateNotificationResult, ITemplateNotifyReq, ParseContextResult, Result } from '../types'
 
+/** getConfig 允许透出的 auth 字段白名单：扩展字段可能含令牌或自定义头，一律过滤 */
+const SAFE_AUTH_KEYS = new Set([
+    'detectSessionInUrl', 'persistSession', 'autoRefreshToken', 'flowType', 'emitEvent',
+])
+
 /** 底层 SDK 应用实例类型：v4 已声明 storage 入口，直接复用官方类型 */
 export type SdkApp = ReturnType<typeof cloudbase.init>
 /** 底层 Auth 实例类型：v4 的 auth 为函数，返回 GoTrue App */
 export type SdkAuth = ReturnType<SdkApp['auth']>
 /** 底层数据库实例类型 */
 export type SdkDatabase = ReturnType<SdkApp['database']>
+
+/** 为底层调用附加本地超时：超时后拒绝等待并归一为 SDK 错误，避免永久挂起 */
+async function withLocalTimeout<T>(pending: Promise<T> | T, timeoutMs: number): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+        return await Promise.race([
+            Promise.resolve(pending),
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => {
+                    reject(new CloudBaseSdkError('FUNCTION_TIMEOUT', 'functions', '云函数调用超时'))
+                }, timeoutMs)
+            }),
+        ])
+    } finally {
+        if (timer !== undefined) clearTimeout(timer)
+    }
+}
 
 /** 把官方非泛型响应收窄为带结果类型的 V4 响应视图（仅保留官方字段） */
 function toFunctionResponse<T>(response: cloudbase.functions.ICallFunctionResponse): ICallFunctionResponse<T> {
@@ -36,7 +58,9 @@ let instanceCache: InstanceCache<CloudBaseApp> | null = null
 function getCache(): InstanceCache<CloudBaseApp> {
     if (instanceCache === null) {
         instanceCache = createInstanceCache(10, (instance): void => {
-            void instance.destroy()
+            void instance.destroy().catch((error: unknown) => {
+                console.warn('[cloudbase] LRU 淘汰实例清理失败', CloudBaseSdkError.from(error).code)
+            })
         })
     }
     return instanceCache
@@ -85,7 +109,7 @@ export class CloudBaseApp {
     /** 获取底层 SDK 应用实例（同步） */
     get raw(): SdkApp {
         if (!this.app) {
-            throw new Error('CloudBaseApp 尚未初始化，请先调用 getInstance()')
+            throw new CloudBaseSdkError('APP_NOT_INITIALIZED', 'system', 'CloudBaseApp 尚未初始化，请先调用 getInstance()')
         }
         return this.app
     }
@@ -97,7 +121,7 @@ export class CloudBaseApp {
     getAuth(): SdkAuth {
         const auth = this.raw.auth()
         if (!auth) {
-            throw new TypeError('app.auth() 未初始化，无法获取 Auth 实例')
+            throw new CloudBaseSdkError('AUTH_UNAVAILABLE', 'auth', 'app.auth() 未初始化，无法获取 Auth 实例')
         }
         return auth
     }
@@ -147,7 +171,10 @@ export class CloudBaseApp {
             }
         }
         try {
-            const response = await this.raw.callFunction({ ...sanitized, name }, callback)
+            const pending = this.raw.callFunction({ ...sanitized, name }, callback)
+            const response = this.config.timeout !== undefined && Number.isFinite(this.config.timeout) && this.config.timeout > 0
+                ? await withLocalTimeout(pending, this.config.timeout)
+                : await pending
             const normalized = normalizeFunctionResponse<T>(response)
             if (normalized.code === null) {
                 return { data: toFunctionResponse<T>(response), error: null }
@@ -191,10 +218,13 @@ export class CloudBaseApp {
         void accessKey
         void context
         void auth
-        return {
-            ...rest,
-            ...(auth === undefined ? {} : { auth: { ...auth } }),
+        if (auth === undefined) return { ...rest }
+        const safeAuth: Record<string, unknown> = {}
+        for (const key of SAFE_AUTH_KEYS) {
+            const value = auth[key]
+            if (value !== undefined) safeAuth[key] = value
         }
+        return { ...rest, auth: safeAuth }
     }
 
     /** 销毁实例：移除缓存并等待会话与实时频道清理完成（清理失败不影响销毁） */
@@ -205,7 +235,9 @@ export class CloudBaseApp {
             try {
                 const auth = this.getAuth()
                 if (auth && typeof auth.signOut === 'function') {
-                    cleanups.push(Promise.resolve(auth.signOut()).then(() => undefined).catch(() => undefined))
+                    cleanups.push(Promise.resolve(auth.signOut()).then(() => undefined).catch((error: unknown) => {
+                        console.warn('[cloudbase] 销毁实例时登出失败', CloudBaseSdkError.from(error).code)
+                    }))
                 }
             } catch {
                 // 会话清理失败不影响实例销毁
@@ -217,7 +249,9 @@ export class CloudBaseApp {
                     if (isRecord(client)) {
                         const removeAll = client['removeAllChannels']
                         if (typeof removeAll === 'function') {
-                            cleanups.push(Promise.resolve(Reflect.apply(removeAll, client, [])).then(() => undefined).catch(() => undefined))
+                            cleanups.push(Promise.resolve(Reflect.apply(removeAll, client, [])).then(() => undefined).catch((error: unknown) => {
+                                console.warn('[cloudbase] 销毁实例时清理实时频道失败', CloudBaseSdkError.from(error).code)
+                            }))
                         }
                     }
                 } catch {

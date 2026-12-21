@@ -5,16 +5,16 @@
  */
 import { isRecord } from '../core'
 
-/** 官方 v3 会话形状 */
-interface OfficialSession {
+/** 官方会话形状（snake_case） */
+export interface OfficialSession {
     access_token?: string
     refresh_token?: string
     expires_in?: number
     [key: string]: unknown
 }
 
-/** 框架会话形状 */
-interface FrameworkSession {
+/** 框架会话形状（camelCase） */
+export interface FrameworkSession {
     accessToken?: string
     refreshToken?: string
     expiresIn?: number

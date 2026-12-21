@@ -20,6 +20,9 @@ import { CloudBaseSdkError, isFunction, isRecord } from '../../core'
 /** 正则表达式最大长度：防止用户可控 pattern 触发服务端灾难性回溯 */
 const MAX_REGEXP_PATTERN_LENGTH = 512
 
+/** 事务冲突重试次数硬上限：防止超大 times 放大写冲突与锁竞争 */
+const MAX_TRANSACTION_TIMES = 10
+
 /** 数据库服务门面 */
 export class DatabaseService {
     private readonly app: CloudBaseApp
@@ -157,6 +160,12 @@ export class DatabaseService {
         const retryTimes = times ?? 3
         if (!Number.isInteger(retryTimes) || retryTimes < 0) {
             throw new CloudBaseSdkError('DB_TRANSACTION_INVALID', 'database', '事务重试次数必须为非负整数')
+        }
+        if (retryTimes > MAX_TRANSACTION_TIMES) {
+            throw new CloudBaseSdkError(
+                'DB_TRANSACTION_INVALID', 'database',
+                `事务重试次数不得超过 ${String(MAX_TRANSACTION_TIMES)}`,
+            )
         }
         const wrapped = async (transaction: unknown): Promise<T> => {
             const scope = new TransactionScope(toChain(transaction, 'transaction'))

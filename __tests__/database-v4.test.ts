@@ -202,7 +202,7 @@ describe('数据库实例配置', () => {
         expect(service.raw).toBeDefined()
         expect(databaseMock).toHaveBeenLastCalledWith(config)
 
-        new DatabaseService(app).raw
+        expect(new DatabaseService(app).raw).toBeDefined()
         expect(databaseMock).toHaveBeenLastCalledWith()
     })
 })

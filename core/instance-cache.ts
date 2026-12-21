@@ -7,6 +7,7 @@
  */
 import { createHash } from 'crypto'
 import type { CloudBaseConfig } from '../types'
+import { CloudBaseSdkError } from './errors'
 
 /** 实例缓存契约 */
 export interface InstanceCache<T> {
@@ -31,9 +32,9 @@ function serializeContext(context: Record<string, unknown>): string {
     const seen = new WeakSet<object>()
     function normalize(value: unknown, depth: number): unknown {
         if (depth > 5) return '[depth-limit]'
-        if (typeof value === 'bigint') throw new TypeError('context 不支持 BigInt')
+        if (typeof value === 'bigint') throw new CloudBaseSdkError('CONFIG_INVALID', 'validation', 'context 不支持 BigInt')
         if (value === null || typeof value !== 'object') return value
-        if (seen.has(value)) throw new TypeError('context 存在循环引用')
+        if (seen.has(value)) throw new CloudBaseSdkError('CONFIG_INVALID', 'validation', 'context 存在循环引用')
         seen.add(value)
         try {
             if (value instanceof Map) {

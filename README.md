@@ -179,7 +179,7 @@ await db.collection('notes').doc('id').update({ status: 'done' })
 
 从 SDK 主入口（`cloudsdkone`）直接导入：`validateCollectionName(name)`、`validateDocId(id)`、`validateFilter(filter)`、`validateAggregateStructure(value)`、`validateWriteData(data, { allowId? })`、`validateProjection(projection)`、`validateOrderBy(field)`、`sanitizeLimit(limit)`、`sanitizeSkip(skip)`。全部为纯函数，校验失败抛 `CloudBaseSdkError`。官方 `db.command` 表达式带自定义原型，过滤校验将其视为不可拆分的叶子值，不误拒 `db.RegExp` 等合法操作符对象。
 
-数据库响应若顶层含非空业务 `code`（如 `PERMISSION_DENIED`、`INVALID_PARAM`、`NETWORK_ERROR`），读写与聚合执行统一抛出 `CloudBaseSdkError`（携带 `code`/`message`/`requestId`），不会归一为“空结果成功”。
+数据库响应若顶层含非空业务 `code`（如 `PERMISSION_DENIED`、`INVALID_PARAM`、`NETWORK_ERROR`）或非空 `error` 字段，读写与聚合执行统一抛出 `CloudBaseSdkError`（携带 `code`/`message`/`requestId`），不会归一为“空结果成功”。
 
 ---
 
@@ -353,7 +353,7 @@ const method = validateConnectorMethod('get') // 使用 app.apis 前需按官方
 
 两组上传类型按契约分离，避免同名冲突：
 
-- `FileBody` / `UploadOptions`：官方 v4 上传契约（`app.storage.from(bucket).upload` 的 body/options 参数），供 `BucketStorageService.upload/update` 使用；`UploadOptions` 含 `contentType`/`upsert` 等官方字段。
+- `BucketFileBody` / `FileOptions`：`BucketStorageService.upload/update` 的 body/options 参数类型（自官方 `app.storage.from(bucket).upload` 推导，含 `contentType`/`upsert` 等官方字段），从 `cloudsdkone/modules/storage` 导出；根入口的 `FileBody` / `UploadOptions` 为同一官方契约的等价命名，供通用适配场景使用。
 - `UploadPolicyOptions`（内容类型 `UploadPolicyBody`）：`validateUploadPolicy` 的旧口径入参，`cloudPath`（必填）、`filePath` / `fileBody`（二选一，同时传入抛 `STORAGE_INVALID_OPTIONS`）、`mimeType`、`size`、`headers`、`onUploadProgress`。本地路径对象 `{ filePath: string }` 必须显式提供 `size`。
 
 `StorageSecurityConfig`：`allowedMimeTypes`、`allowedExtensions`、`maxFileSize`、`maxSignedExpiry`（供消费端传给官方签名接口；不传时 `validatePresignExpiry` 不再限制 900 秒）。
@@ -480,7 +480,7 @@ await withPg(config, async (client) => client.queryValue<number>(sql`select coun
 | `createCloudBasePgRestRpc(app)` | 用 `CloudBaseApp` 的官方 `app.raw.rdb().rpc(fn, params)` 构造 RPC 端口 |
 | `createCloudBasePgRestKvStore(app)` | 组合前两者，云函数内直接取得 `PgKvStore` |
 
-RPC 函数（`cb_kv_get`/`set`/`insert`/`update`/`update_where`/`replace_where`/`update_where_lt`/`update_where_gt`/`inc`/`inc_where_less`/`dec_if_exists`/`remove`/`remove_where`/`remove_expired`）由迁移 SQL 创建（`scripts/pg/migrations/20261217130000_cloudfunctionone_kv_rpc.sql` 与 `20261217140000_cloudfunctionone_kv_rpc_wrap.sql`）：SECURITY DEFINER、固定 `search_path`、表启用 RLS，仅授予 `service_role` 执行权限。
+RPC 函数（`cb_kv_get`/`set`/`insert`/`update`/`update_where`/`replace_where`/`update_where_lt`/`update_where_gt`/`inc`/`inc_where_less`/`dec_if_exists`/`remove`/`remove_where`/`remove_expired`）由消费方 `cloudfunctionone` 维护的迁移 SQL 创建（见其 `scripts/pg/migrations/` 目录，本 SDK 仓库不含迁移资产）：SECURITY DEFINER、固定 `search_path`、表启用 RLS，仅授予 `service_role` 执行权限。
 
 官方 `app.rdb().rpc()` 会把 `false`/`0`/`null` 等 falsy 标量响应归一为 `{}`，无法与真实空对象区分；包装迁移将非 void 函数统一改为返回 jsonb 包装对象：`cb_kv_get` → `{"data": ...}`、`insert` → `{"inserted": bool}`、`replace_where` → `{"replaced": bool}`、计数函数 → `{"count": int}`；`set`/`inc` 保持 void（HTTP 204）。`createPgRestKvStore` 按包装字段解包，非预期形态抛 `PG_REST_RESPONSE_INVALID`。
 
@@ -679,9 +679,9 @@ import type {
 
 ## 9. 错误处理约定
 
-- 本包能力失败统一抛 `CloudBaseSdkError`（主入口）或 `PgSdkError`（PG 入口），含 `code`、`category`、`message`；`callFunctionV4` 是例外，失败以 `Result` 的 `error` 分支返回而不抛出。
+- 校验与门面能力失败统一抛 `CloudBaseSdkError`（主入口）或 `PgSdkError`（PG 入口），含 `code`、`category`、`message`；两类例外按其契约判别：云函数 `callFunctionV4` 以 `Result` 的 `error` 分支返回，PostgREST 风格查询（`PgPostgrest`）与官方模块门面以 `{ data, error }` 返回。
 - 官方 API 返回 `Result<T,E>` 时按官方契约判别 `error`，不要与本包错误形状混用；`callFunctionV4` 的失败分支实例为 `CloudBaseSdkError`，可用 `CloudBaseSdkError.is()` 收窄。
-- 生产模式下 `toJSON()` 泛化 `message` 并剔除堆栈与内部明细；`PgSdkError` 的 `cause` 亦不携带原始错误。
+- 生产模式下 `CloudBaseSdkError` / `PgSdkError` 在构造时即把 `.message` 泛化为通用文案，原始错误仅保留在 `cause` 供内部日志；`toJSON()` 泛化 `message` 并剔除堆栈与内部明细，对外一律使用 `toJSON()` 或 `getSafeErrorMessage()`，不要直接序列化 `.message`。
 - `withRetry` 只对 network/system 类错误重试；写操作默认不重试，避免重复副作用。
 
 ---
@@ -696,7 +696,7 @@ pnpm run typecheck
 pnpm test
 ```
 
-`pnpm test` 使用 vitest 的 verbose 输出，逐项列出每个用例的通过或失败。测试只覆盖本包纯函数，不连接 CloudBase 环境；官方 SDK 在测试中通过 mock 隔离。
+`pnpm test` 使用 vitest 的 verbose 输出，逐项列出每个用例的通过或失败。测试覆盖本包纯函数与各服务门面的桩测，不连接 CloudBase 或 PostgreSQL 真实环境；官方 SDK 与数据库执行器在测试中通过 mock / 桩实现隔离。
 
 ---
 

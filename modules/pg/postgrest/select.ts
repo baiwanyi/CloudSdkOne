@@ -6,9 +6,13 @@
  * 引用表排序与 limit/range 修饰符作用在嵌入子查询内；!inner 通过 EXISTS 约束父表行。
  */
 
+import { PgSdkError } from '../errors'
 import { escapeIdentifier } from '../sql'
 import type { PgFilterContextImpl } from './filters'
 import type { PgPostgrestExecutor } from './types'
+
+/** 嵌入查询最大深度：防止深层相关子查询导致 SQL 体积与执行计划失控 */
+const MAX_EMBED_DEPTH = 10
 
 /** 关联关系配置：子表外键指向父表的被引用列 */
 export interface PgPostgrestRelation {
@@ -114,7 +118,7 @@ function parseEmbedHead(raw: string): { table: string; inner: boolean; fkey?: st
 }
 
 /** 解析单个 select 项 */
-function parseSelectItem(raw: string): PgSelectNode {
+function parseSelectItem(raw: string, depth: number): PgSelectNode {
     const open = raw.indexOf('(')
     if (open < 0) {
         if (raw === '*') return { kind: 'star' }
@@ -123,23 +127,25 @@ function parseSelectItem(raw: string): PgSelectNode {
         return { kind: 'column', column: name, ...(alias === undefined ? {} : { alias }) }
     }
     if (!raw.endsWith(')')) throw new Error(`嵌入查询缺少右括号：${raw}`)
+    if (depth >= MAX_EMBED_DEPTH) throw new Error(`嵌入查询深度超过上限 ${String(MAX_EMBED_DEPTH)}`)
     const head = raw.slice(0, open).trim()
     const body = raw.slice(open + 1, -1).trim()
     const { table, inner, fkey } = parseEmbedHead(head)
     const { name, alias } = splitAlias(table)
     const countOnly = body === 'count'
-    const children = countOnly ? [] : parseSelect(body)
+    const children = countOnly ? [] : parseSelect(body, depth + 1)
     return { kind: 'embed', table: name, ...(alias === undefined ? {} : { alias }), inner, ...(fkey === undefined ? {} : { fkey }), countOnly, children }
 }
 
 /**
  * 解析 select 表达式为 AST。
  * @param input select 字符串，空值视为星号
+ * @param depth 当前递归深度，外部调用无需传入
  * @returns 语法节点列表
  */
-export function parseSelect(input: string | undefined): PgSelectNode[] {
+export function parseSelect(input: string | undefined, depth = 0): PgSelectNode[] {
     if (input === undefined || input.trim().length === 0) return [{ kind: 'star' }]
-    return splitTopLevel(input).map(parseSelectItem)
+    return splitTopLevel(input).map((item) => parseSelectItem(item, depth))
 }
 
 /** 递归收集 select 中引用的全部嵌入表名 */
@@ -207,7 +213,12 @@ async function loadForeignKeys(executor: PgPostgrestExecutor): Promise<PgPostgre
             map[childTable] = existing
         }
         return map
-    } catch {
+    } catch (error) {
+        const normalized = PgSdkError.from(error)
+        // 连接中断、超时与资源耗尽是系统故障，降级为空关系会把真实故障伪装成「缺少外键配置」，必须上抛
+        if (normalized.category === 'connection' || normalized.category === 'timeout') throw normalized
+        // 权限不足、系统目录不可读等场景降级为空关系，但输出可观测告警，便于排障区分
+        console.warn(`[pg] 外键关系加载失败，按空关系处理（${normalized.code}）`)
         return {}
     }
 }

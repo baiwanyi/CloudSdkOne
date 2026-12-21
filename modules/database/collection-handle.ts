@@ -1,7 +1,7 @@
 /**
  * 集合引用：封装文档级 CRUD、集合级查询与批量新增。
- * 复用约定：所有参数校验走 guard，写入经 operations；批量新增分批并发以控制限流。
- * 关键约束：addAll 非原子，部分失败时抛 DB_ADD_ALL_PARTIAL 并给出已成功条数。
+ * 复用约定：所有参数校验走 guard，写入经 operations；批量新增按批单次请求、批间有界并发。
+ * 关键约束：每批 20 条走官方一次批量 add，批间并发上限受控；addAll 非原子，部分失败抛 DB_ADD_ALL_PARTIAL。
  */
 import { AggregatePipeline } from './aggregate-pipeline'
 import { call, toChain } from './chain'
@@ -13,8 +13,11 @@ import type { AddResult, CountResult, DocumentId, GetResult, QueryCondition } fr
 import type { Chain } from './chain'
 import { CloudBaseSdkError, isRecord, readString } from '../../core'
 
-/** 批量新增的单批并发上限：兼顾吞吐与连接池/限流压力 */
+/** 批量新增的单批条数：每批走官方一次批量 add 请求 */
 const ADD_ALL_BATCH_SIZE = 20
+
+/** 批量新增的批间并发上限：兼顾吞吐与访问层限流压力 */
+const ADD_ALL_CONCURRENCY = 4
 
 /** 归一化 add 结果：批量取 ids/insertedIds，单条取 id/_id，保留 requestId */
 function toAddResult(raw: unknown, isBatch: boolean): AddResult {
@@ -67,34 +70,39 @@ export class CollectionHandle {
     }
 
     /**
-     * 批量新增：分批并发调用官方批量 add（每批 20 条，单次请求即批量）。
+     * 批量新增：每批 20 条走官方一次批量 add，批间有界并发（上限 4）。
      * 非原子，部分失败时抛 DB_ADD_ALL_PARTIAL 并给出已成功条数。
      */
     async addAll(docs: Array<Record<string, unknown>>): Promise<AddResult> {
         if (docs.length === 0) return { ids: [] }
         for (const doc of docs) validateWriteData(doc, { allowId: true })
-        const ids: string[] = []
+        const batches: Array<Array<Record<string, unknown>>> = []
         for (let index = 0; index < docs.length; index += ADD_ALL_BATCH_SIZE) {
-            const batch = docs.slice(index, index + ADD_ALL_BATCH_SIZE)
-            const results = await Promise.allSettled(batch.map((doc) => this.add(doc)))
-            const failedIndexes: number[] = []
-            let firstError: unknown
-            results.forEach((result, offset) => {
+            batches.push(docs.slice(index, index + ADD_ALL_BATCH_SIZE))
+        }
+        const ids: string[] = []
+        let firstError: unknown
+        let failedCount = 0
+        // 按批切片后以固定并发窗口推进，每窗内并行、窗间等待，避免一次发出全部请求
+        for (let start = 0; start < batches.length; start += ADD_ALL_CONCURRENCY) {
+            const window = batches.slice(start, start + ADD_ALL_CONCURRENCY)
+            const results = await Promise.allSettled(window.map((batch) => this.add(batch)))
+            results.forEach((result) => {
                 if (result.status === 'fulfilled') {
-                    if (result.value.id !== undefined) ids.push(result.value.id)
-                    else if (result.value.ids) ids.push(...result.value.ids)
+                    if (result.value.ids) ids.push(...result.value.ids)
+                    else if (result.value.id !== undefined) ids.push(result.value.id)
                     return
                 }
-                failedIndexes.push(index + offset)
+                failedCount += 1
                 if (firstError === undefined) firstError = result.reason
             })
-            if (failedIndexes.length > 0) {
-                throw new CloudBaseSdkError(
-                    'DB_ADD_ALL_PARTIAL', 'database',
-                    `批量新增部分失败 ${String(failedIndexes.length)} 条（首条下标 ${String(failedIndexes[0] ?? 0)}），已成功 ${String(ids.length)} 条`,
-                    { cause: firstError },
-                )
-            }
+        }
+        if (failedCount > 0) {
+            throw new CloudBaseSdkError(
+                'DB_ADD_ALL_PARTIAL', 'database',
+                `批量新增部分失败 ${String(failedCount)} 批，已成功 ${String(ids.length)} 条`,
+                { cause: firstError },
+            )
         }
         return { ids }
     }

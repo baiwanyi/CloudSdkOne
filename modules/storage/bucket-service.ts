@@ -18,6 +18,8 @@ import type {
 const DEFAULT_LIST_MAX_OBJECTS = 1_000
 /** 默认每页列举条数 */
 const DEFAULT_LIST_PAGE_SIZE = 100
+/** cleanupOrphans 判定引用的并发上限：避免逐条串行 N+1，同时控制下游压力 */
+const ORPHAN_CHECK_CONCURRENCY = 8
 
 /** 服务依赖端口：只需 raw.storage.from(bucket) 与 Bucket 管理 API */
 export interface BucketStorageApp {
@@ -63,7 +65,7 @@ export interface OrphanCleanupResult {
 function readPositiveInteger(value: unknown, fallback: number, label: string): number {
     const resolved = value ?? fallback
     if (typeof resolved !== 'number' || !Number.isInteger(resolved) || resolved <= 0) {
-        throw new TypeError(`${label}必须是正整数`)
+        throw new CloudBaseSdkError('STORAGE_INVALID_OPTION', 'validation', `${label}必须是正整数`)
     }
     return resolved
 }
@@ -233,6 +235,7 @@ export class BucketStorageService {
         const pageSize = readPositiveInteger(options?.pageSize, DEFAULT_LIST_PAGE_SIZE, 'pageSize ')
         const listPrefix = `${prefix}/`
         const paths: string[] = []
+        const seen = new Set<string>()
         let cursor: string | undefined
         for (;;) {
             const remaining = maxObjects - paths.length
@@ -246,17 +249,20 @@ export class BucketStorageService {
             const page = result.data
             for (const entry of page.objects) {
                 if (typeof entry.name !== 'string' || entry.name.length === 0) {
-                    throw new TypeError('列举对象响应缺少对象路径')
+                    throw new CloudBaseSdkError('STORAGE_RESPONSE_INVALID', 'storage', '列举对象响应缺少对象路径')
                 }
                 const objectPath = assertPathInPrefix(entry.name, prefix)
-                if (!paths.includes(objectPath)) paths.push(objectPath)
+                if (!seen.has(objectPath)) {
+                    seen.add(objectPath)
+                    paths.push(objectPath)
+                }
                 if (paths.length >= maxObjects && page.hasNext === true) return { paths, isTruncated: true }
             }
             if (page.hasNext !== true) return { paths, isTruncated: false }
             if (typeof page.nextCursor !== 'string' || page.nextCursor.length === 0) {
-                throw new TypeError('列举对象响应缺少 nextCursor')
+                throw new CloudBaseSdkError('STORAGE_RESPONSE_INVALID', 'storage', '列举对象响应缺少 nextCursor')
             }
-            if (page.nextCursor === cursor) throw new TypeError('列举对象游标未推进')
+            if (page.nextCursor === cursor) throw new CloudBaseSdkError('STORAGE_RESPONSE_INVALID', 'storage', '列举对象游标未推进')
             cursor = page.nextCursor
         }
     }
@@ -271,10 +277,16 @@ export class BucketStorageService {
             ...(options.maxObjects === undefined ? {} : { maxObjects: options.maxObjects }),
             ...(options.pageSize === undefined ? {} : { pageSize: options.pageSize }),
         })
-        const orphans: string[] = []
-        for (const path of listed.paths) {
-            if (!await options.isReferenced(path)) orphans.push(path)
+        // 有界并发判定引用状态：按窗口并行，结果按下标归并，保持与列举顺序一致
+        const isOrphan: boolean[] = new Array(listed.paths.length)
+        for (let start = 0; start < listed.paths.length; start += ORPHAN_CHECK_CONCURRENCY) {
+            const window = listed.paths.slice(start, start + ORPHAN_CHECK_CONCURRENCY)
+            const flags = await Promise.all(window.map((path) => Promise.resolve(options.isReferenced(path))))
+            flags.forEach((referenced, offset) => {
+                isOrphan[start + offset] = !referenced
+            })
         }
+        const orphans = listed.paths.filter((_path, index) => isOrphan[index] === true)
         const removed = options.dryRun === true || orphans.length === 0
             ? null
             : await this.files().remove(orphans.map((path) => this.resolvePath(path)))

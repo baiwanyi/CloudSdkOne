@@ -3,9 +3,10 @@
  * 复用约定：身份来源复用官方 @cloudbase/js-sdk 的 getCloudbaseContext（合并 process.env 与
  * 入口 context 的 environment/environ），本模块先归一入口 context 再交给官方解析，不自行拼装环境变量逻辑。
  * 关键约束：只读取 WX_OPENID / WX_APPID / WX_UNIONID，不读取密钥类变量、不写日志；
- * 字段缺失或非字符串时返回空串，由业务判定未登录；上下文形状非法或官方解析失败时抛 Error，不透出非 Error 值。
+ * 字段缺失或非字符串时返回空串，由业务判定未登录；上下文形状非法或官方解析失败时抛 CloudBaseSdkError，不透出非 Error 值。
  */
 import cloudbase from '@cloudbase/js-sdk'
+import { CloudBaseSdkError } from './errors'
 import { isRecord } from './guards'
 
 /** 微信小程序调用者身份：未注入时各字段为空串 */
@@ -63,11 +64,11 @@ export function toSdkContext(context: unknown): Record<string, unknown> | undefi
 function readRuntimeContext(context: unknown): Record<string, unknown> {
     const holder: unknown = cloudbase
     if (typeof holder !== 'object' || holder === null) {
-        throw new Error('CloudBase SDK 未导出 getCloudbaseContext')
+        throw new CloudBaseSdkError('WECHAT_CONTEXT_UNAVAILABLE', 'system', 'CloudBase SDK 未导出 getCloudbaseContext')
     }
     const getter: unknown = Reflect.get(holder, 'getCloudbaseContext')
     if (typeof getter !== 'function') {
-        throw new Error('CloudBase SDK 未导出 getCloudbaseContext')
+        throw new CloudBaseSdkError('WECHAT_CONTEXT_UNAVAILABLE', 'system', 'CloudBase SDK 未导出 getCloudbaseContext')
     }
     const sdkContext = toSdkContext(context)
     let value: unknown
@@ -75,10 +76,10 @@ function readRuntimeContext(context: unknown): Record<string, unknown> {
         value = Reflect.apply(getter, holder, sdkContext === undefined ? [] : [sdkContext])
     } catch (error) {
         // 官方解析失败时抛出的是普通对象（如 INVALID_CONTEXT）；包装为 Error 保留 cause 便于排查
-        throw new Error('无法解析云函数调用上下文', { cause: error })
+        throw new CloudBaseSdkError('WECHAT_CONTEXT_INVALID', 'validation', '无法解析云函数调用上下文', { cause: error })
     }
     if (!isRecord(value)) {
-        throw new Error('getCloudbaseContext 返回值不合法')
+        throw new CloudBaseSdkError('WECHAT_CONTEXT_INVALID', 'validation', 'getCloudbaseContext 返回值不合法')
     }
     return value
 }

@@ -135,7 +135,11 @@ function compileSimple(context: PgFilterContextImpl, spec: PgFilterSpec & { kind
             const fn = type === 'phrase' ? 'phraseto_tsquery' : type === 'websearch' ? 'websearch_to_tsquery' : 'plainto_tsquery'
             const configPlaceholder = bind(context, config)
             const queryPlaceholder = bind(context, spec.value)
-            return `to_tsvector(${configPlaceholder}::regconfig, ${col}) @@ ${fn}(${configPlaceholder}::regconfig, ${queryPlaceholder})`
+            // 指定预计算 tsvector 列时直接匹配，可命中 GIN 索引；列名同样经白名单转义
+            const vector = spec.options?.tsvectorColumn === undefined
+                ? `to_tsvector(${configPlaceholder}::regconfig, ${col})`
+                : escapeIdentifier(spec.options.tsvectorColumn)
+            return `${vector} @@ ${fn}(${configPlaceholder}::regconfig, ${queryPlaceholder})`
         }
         case 'rangeGt': return `${col} >> ${bind(context, spec.value)}`
         case 'rangeGte': return `${col} &> ${bind(context, spec.value)}`

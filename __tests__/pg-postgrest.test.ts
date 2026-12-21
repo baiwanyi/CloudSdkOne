@@ -173,13 +173,15 @@ describe('修饰符', () => {
         expect(executor.calls[0]?.text).toContain('count(*) AS "count"')
     })
 
-    it('count exact 在数据外返回总数', async () => {
-        const executor = createExecutor([{ id: 1 }], 1)
+    it('count exact 用窗口函数在同一次查询返回总数', async () => {
+        const executor = createExecutor([{ id: 1, __pg_total: 7 }], 1)
         const db = new PgPostgrest(executor)
-        const response = await db.from('t').select().eq('x', 1).limit(1).overrideTypes<unknown[]>()
-        await db.from('t').select('*', { count: 'exact' })
+        const response = await db.from('t').select('*', { count: 'exact' }).eq('x', 1).limit(1).overrideTypes<unknown[]>()
         expect(Array.isArray(response.data)).toBe(true)
-        expect(executor.calls.some((call) => call.text.includes('count(*) AS "count"'))).toBe(true)
+        expect(response.data).toEqual([{ id: 1 }])
+        expect(response.count).toBe(7)
+        expect(executor.calls).toHaveLength(1)
+        expect(executor.calls[0]?.text).toContain('count(*) OVER () AS "__pg_total"')
     })
 
     it('single 返回单行对象', async () => {
@@ -475,12 +477,14 @@ describe('PostgREST 契约对齐修复', () => {
         })
     })
 
-    it('count exact 带 !inner 时计数查询包含 EXISTS 条件', async () => {
-        const executor = createExecutor([{ count: 2 }])
+    it('count exact 带 !inner 时查询包含 EXISTS 条件', async () => {
+        const executor = createExecutor([{ id: 1, __pg_total: 2 }])
         const db = new PgPostgrest(executor, relation)
-        await db.from('articles').select('id, categories!inner(name)', { count: 'exact' })
-        const countCall = executor.calls.find((call) => call.text.includes('count(*) AS "count"'))
-        expect(countCall?.text).toContain('EXISTS (SELECT 1 FROM "categories"')
+        const response = await db.from('articles').select('id, categories!inner(name)', { count: 'exact' }).overrideTypes<unknown[]>()
+        expect(response.count).toBe(2)
+        expect(executor.calls).toHaveLength(1)
+        expect(executor.calls[0]?.text).toContain('EXISTS (SELECT 1 FROM "categories"')
+        expect(executor.calls[0]?.text).toContain('count(*) OVER () AS "__pg_total"')
     })
 
     it('abortSignal 中止运行中的查询', async () => {

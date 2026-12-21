@@ -255,7 +255,9 @@ export class PgSdk extends SqlEndpoint {
                 return await this.runTransaction(handler, options, isolationLevel)
             } catch (error) {
                 if (attempt >= retries || !isRetryablePgError(error)) throw error
-                await delay(Math.min(RETRY_BASE_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS))
+                // full jitter：在上限内随机取退避时长，避免并发冲突后同一时刻集体重试
+                const ceiling = Math.min(RETRY_BASE_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS)
+                await delay(Math.round(Math.random() * ceiling))
             }
         }
     }

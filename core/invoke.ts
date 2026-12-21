@@ -5,7 +5,7 @@
  */
 import { CloudBaseSdkError } from './errors'
 import { isFunction, toRecord } from './guards'
-import { unwrapData as unwrapDataFromResponse } from './response'
+import { responseFailure, unwrapData as unwrapDataFromResponse } from './response'
 import { withRetry } from './retry'
 import type { ErrorCategory } from '../types'
 
@@ -37,8 +37,8 @@ export function invokeMethod(
 export function unwrapResponse<T = unknown>(response: unknown, category: ErrorCategory, unwrapData = false): T {
     if (unwrapData) return unwrapDataFromResponse<T>(response, category)
     const record = toRecord(response)
-    const error = record['error']
-    if (error !== undefined && error !== null) throw CloudBaseSdkError.from(error)
+    const failure = responseFailure(record)
+    if (failure !== null) throw failure
     return response as T
 }
 

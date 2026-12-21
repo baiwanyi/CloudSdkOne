@@ -326,7 +326,7 @@ export class PgPostgrestBuilder<T> implements PgPostgrestQuery<T> {
         return this.derive({ singleMode: 'maybeSingle' })
     }
 
-    overrideTypes<TNext, Options extends PgOverrideTypesOptions = PgOverrideTypesOptions>(): PgPostgrestQuery<TNext> {
+    overrideTypes<TNext, _Options extends PgOverrideTypesOptions = PgOverrideTypesOptions>(): PgPostgrestQuery<TNext> {
         return new PgPostgrestBuilder<TNext>(this.executor, this.state, this.relations, this.loader)
     }
 
@@ -520,13 +520,16 @@ export class PgPostgrestBuilder<T> implements PgPostgrestQuery<T> {
     }
 
     /** 生成读查询 SQL：select 与 rpc 共用投影/过滤/排序骨架 */
-    private buildReadSql(context: PgFilterContextImpl, relations: PgPostgrestRelationMap | undefined, countOnly = false): { text: string } {
+    private buildReadSql(context: PgFilterContextImpl, relations: PgPostgrestRelationMap | undefined, countOnly = false, withWindowCount = false): { text: string } {
         const alias = '"t0"'
         const nodes = parseSelect(this.state.columns)
         const modifiers = this.buildModifiers(nodes)
         const projection = compileSelect(nodes, context, relations, alias, this.state.table, { value: 0 }, modifiers)
         const isCountProjection = countOnly || this.state.head || this.state.rpcHead
-        const columns = isCountProjection ? ['count(*) AS "count"'] : projection.columns
+        // exact count 用窗口函数在同一条查询里附带总数，省去一次独立 count 往返；
+        // 内部列名以下划线开头，结果归一时剥离，不暴露给调用方
+        const countColumn = withWindowCount && !isCountProjection ? ['count(*) OVER () AS "__pg_total"'] : []
+        const columns = isCountProjection ? ['count(*) AS "count"'] : [...projection.columns, ...countColumn]
         const source = this.state.operation === 'rpc'
             ? this.buildRpcSource(context)
             : escapeIdentifier(this.state.table)
@@ -547,17 +550,6 @@ export class PgPostgrestBuilder<T> implements PgPostgrestQuery<T> {
         const params = this.state.rpcParams ?? {}
         const args = Object.entries(params).map(([key, value]) => `${escapeIdentifier(key)} => ${this.bind(context, value)}`)
         return args.length === 0 ? `${fn}()` : `${fn}(${args.join(', ')})`
-    }
-
-    /** 独立计数查询：复用过滤条件但不含分页，返回匹配总行数 */
-    private async countMatchingRows(relations: PgPostgrestRelationMap | undefined): Promise<number> {
-        const nodes = parseSelect(this.state.columns)
-        const context = createFilterContext(this.buildEmbedResolver(nodes, relations))
-        const base = this.buildReadSql(context, relations, true)
-        const result = await this.runQuery(base.text, context.values)
-        const value = result.rows[0]?.['count']
-        const total = typeof value === 'number' ? value : Number(value ?? 0)
-        return Number.isFinite(total) ? total : 0
     }
 
     /** 生成分页片段：参数化的 limit/offset */
@@ -679,20 +671,30 @@ export class PgPostgrestBuilder<T> implements PgPostgrestQuery<T> {
                 return this.toResponse(result.rows, this.state.count === undefined ? undefined : result.rowCount)
             }
 
-            const sql = this.buildReadSql(context, relations).text
-            const result = await this.runQuery(sql, context.values)
             const isHead = this.state.head || this.state.rpcHead
             const needsExactCount = this.state.count === 'exact' && !isHead
-            const total = needsExactCount ? await this.countMatchingRows(relations) : undefined
+            const sql = this.buildReadSql(context, relations, false, needsExactCount).text
+            const result = await this.runQuery(sql, context.values)
+            // 从窗口列读取总数并剥离内部列，避免 __pg_total 出现在返回数据中
+            const rawTotal = needsExactCount ? result.rows[0]?.['__pg_total'] : undefined
+            const parsedTotal = rawTotal === undefined ? 0 : Number(rawTotal)
+            const total = needsExactCount && Number.isFinite(parsedTotal) ? parsedTotal : needsExactCount ? 0 : undefined
+            const rows = needsExactCount
+                ? result.rows.map((row): PgRow => {
+                    const copy: PgRow = { ...row }
+                    delete copy['__pg_total']
+                    return copy
+                })
+                : result.rows
 
             if (this.state.operation === 'rpc' && this.state.columns === undefined
                 && this.state.singleMode === 'none' && !isHead && this.state.count === undefined) {
-                const scalar = this.unwrapRpcScalar(result.rows)
+                const scalar = this.unwrapRpcScalar(rows)
                 if (scalar.matched) {
                     return { data: toData<T>(scalar.value), error: null }
                 }
             }
-            return this.toResponse(result.rows, total)
+            return this.toResponse(rows, total)
         } catch (error) {
             return { data: null, error: toError(error) }
         }

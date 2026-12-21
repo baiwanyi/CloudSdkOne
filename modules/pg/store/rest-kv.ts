@@ -1,8 +1,8 @@
 /**
  * PostgreSQL PostgREST 持久化 Store：经 app.rdb().rpc() 调用数据库函数完成原子 KV 操作。
  * 复用约定：与 createPgKvStore 返回同一 PgKvStore 契约，幂等/熔断/配额/锁定/令牌/限流适配器直接复用；
- * RPC 函数由迁移 SQL 创建（scripts/pg/migrations/20261217130000_cloudfunctionone_kv_rpc.sql），
- * 非 void 返回统一包装为 jsonb 对象（20261217140000_cloudfunctionone_kv_rpc_wrap.sql）。
+ * RPC 函数由消费方 cloudfunctionone 的迁移 SQL 创建，相应迁移资产不在本 SDK 仓库内；
+ * 非 void 返回统一包装为 jsonb 对象。
  * 关键约束：参数名与数据库函数完全一致，全部经 RPC JSON 参数传递不拼接 SQL；数据形态严格收窄，
  * 非预期响应抛 CloudBaseSdkError；官方客户端会把 false/0/null 标量归一为 {}，因此必须读取包装字段；
  * 云函数内优先用 createCloudBasePgRestRpc(app) 接入（个人版无 pg 直连）。
@@ -10,6 +10,7 @@
 import type { CloudBaseApp } from '../../../core'
 import type { PgKvStore, PgKvWriteOptions } from './types'
 import { CloudBaseSdkError, isRecord } from '../../../core'
+import { createConfigError } from '../errors'
 
 /** JSONB 字段名白名单：与 PgStore 一致，字段名来自代码常量 */
 const FIELD_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/u
@@ -33,21 +34,21 @@ export interface PgRestKvStoreOptions {
 /** 校验命名空间与主键非空 */
 function assertKey(namespace: string, id: string): void {
     if (namespace.length === 0 || id.length === 0) {
-        throw new Error('namespace 与 id 不能为空')
+        throw createConfigError('namespace 与 id 不能为空')
     }
 }
 
 /** 校验字段名：必须是合法标识符 */
 function assertField(field: string): void {
     if (!FIELD_NAME_PATTERN.test(field)) {
-        throw new Error(`非法字段名：${field}`)
+        throw createConfigError(`非法字段名：${field}`)
     }
 }
 
 /** 校验数值参数为有限数字 */
 function assertFiniteNumber(value: number, label: string): void {
     if (!Number.isFinite(value)) {
-        throw new Error(`${label} 必须是有限数字`)
+        throw createConfigError(`${label} 必须是有限数字`)
     }
 }
 
@@ -57,7 +58,7 @@ function normalizeExpireAt(options: PgKvWriteOptions | undefined): number | null
     const value = options.expireAt
     if (value === null) return null
     if (typeof value === 'number' && Number.isFinite(value)) return value
-    throw new Error('expireAt 必须是有限数字或 null')
+    throw createConfigError('expireAt 必须是有限数字或 null')
 }
 
 /** 读取 RPC 错误的可读信息 */
@@ -330,7 +331,7 @@ export function createPgRestKvStore(options: PgRestKvStoreOptions): PgKvStore {
 
     async function removeExpired(limit: number): Promise<number> {
         if (!Number.isSafeInteger(limit) || limit <= 0) {
-            throw new Error('limit 必须是正整数')
+            throw createConfigError('limit 必须是正整数')
         }
         const data = await callRpc('cb_kv_remove_expired', { p_limit: limit })
         return readCount('cb_kv_remove_expired', data)

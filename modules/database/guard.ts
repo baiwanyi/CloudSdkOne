@@ -13,11 +13,14 @@ const FORBIDDEN_OPERATORS = new Set([
     '$regex',
     '$expr',
     '$function',
+    '$accumulator',
     '$lookup',
     '$graphLookup',
     '$facet',
     '$bucket',
     '$bucketAuto',
+    '$merge',
+    '$out',
 ])
 const MAX_QUERY_LIMIT = 1000
 const MAX_FILTER_DEPTH = 10

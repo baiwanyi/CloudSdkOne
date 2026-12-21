@@ -67,10 +67,12 @@ export interface PgReferencedOptions {
     readonly referencedTable?: string
 }
 
-/** textSearch 命名参数：文本搜索配置与类型 */
+/** textSearch 命名参数：文本搜索配置、类型与可选的预计算 tsvector 列 */
 export interface PgTextSearchOptions {
     readonly config?: string
     readonly type?: 'plain' | 'phrase' | 'websearch'
+    /** 已建 GIN 索引的 tsvector 列名；指定后直接以该列匹配，避免对普通文本列即时向量化 */
+    readonly tsvectorColumn?: string
 }
 
 /** 过滤器描述：判别联合，区分简单过滤、取反、逃生舱口与 OR 组合 */
@@ -153,5 +155,5 @@ export interface PgPostgrestQuery<T> extends PgPostgrestThenable<T> {
     limit(count: number, options?: PgReferencedOptions): PgPostgrestQuery<T>
     range(from: number, to: number, options?: PgReferencedOptions): PgPostgrestQuery<T>
     abortSignal(signal: AbortSignal): PgPostgrestQuery<T>
-    overrideTypes<TNext, Options extends PgOverrideTypesOptions = PgOverrideTypesOptions>(): PgPostgrestQuery<TNext>
+    overrideTypes<TNext, _Options extends PgOverrideTypesOptions = PgOverrideTypesOptions>(): PgPostgrestQuery<TNext>
 }

@@ -43,17 +43,20 @@ function assertSafeRelativePath(value: string, label: string): string {
         }
     }
     if (value.includes('%')) {
-        let decoded: string
-        try {
-            decoded = decodeURIComponent(value)
-        } catch {
-            throw invalidPath(label)
-        }
-        // 编码后引入路径分隔符或点段视为穿越尝试；编码后的普通字面量（如中文）不受影响
-        const isSeparatorIntroduced = decoded.includes('/') || decoded.includes('\\')
-        const isDotSegmentIntroduced = decoded.split('/').some((segment) => segment === '.' || segment === '..')
-        if (decoded !== value && (isSeparatorIntroduced || isDotSegmentIntroduced)) {
-            throw invalidPath(label)
+        // 循环解码至稳定，覆盖双重/多重编码穿越（如 %252e%252e%252f）
+        let decoded = value
+        for (;;) {
+            let next: string
+            try {
+                next = decodeURIComponent(decoded)
+            } catch {
+                throw invalidPath(label)
+            }
+            if (next === decoded) break
+            const isSeparatorIntroduced = next.includes('/') || next.includes('\\')
+            const isDotSegmentIntroduced = next.split(/[\\/]/).some((segment) => segment === '.' || segment === '..')
+            if (isSeparatorIntroduced || isDotSegmentIntroduced) throw invalidPath(label)
+            decoded = next
         }
     }
     return value

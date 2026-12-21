@@ -1,0 +1,15 @@
+{
+    "$schema": "./node_modules/oxlint/configuration_schema.json",
+    "plugins": ["typescript", "import"],
+    "categories": {
+        "correctness": "error"
+    },
+    "rules": {
+        "no-explicit-any": "error",
+        "no-extra-non-null-assertion": "error",
+        "no-var": "error",
+        "prefer-const": "error",
+        "no-console": "off"
+    },
+    "ignorePatterns": ["node_modules/**", "coverage/**", "coverage-unit/**", "coverage-integration/**"]
+}

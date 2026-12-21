@@ -3,7 +3,7 @@
  * 复用约定：QueryBuilder / CollectionHandle / DocumentHandle 的同名方法统一委托本模块，
  * 三类句柄只保留链式构造与参数校验，避免 get/count/remove 各写一遍。
  * 关键约束：写操作绝不重试——重试 update/remove/set 会产生重复副作用或误删；
- * 响应顶层含非空业务 code 时抛出 CloudBaseSdkError，不归一为静默空结果；
+ * 响应顶层含非空业务 code 或非空 error 时抛出 CloudBaseSdkError，不归一为静默空结果；
  * 结果字段缺失时按 0 处理（保守语义：视为「未命中」而非成功）。
  */
 import { call } from './chain'
@@ -11,9 +11,13 @@ import type { AggregateResult, CountResult, GetResult, RemoveResult, SetResult, 
 import type { Chain } from './chain'
 import { CloudBaseSdkError, isRecord, readDataArray, readNumber, readString, withRetry } from '../../core'
 
-/** 检查响应体顶层业务错误码：含非空 code 时按失败抛出，避免被归一为“空结果成功” */
+/** 检查响应体顶层失败信号：非空 error 或非空业务 code 都按失败抛出，避免被归一为“空结果成功” */
 function assertNoFailureCode(raw: unknown): void {
     if (!isRecord(raw)) return
+    const error = raw['error']
+    if (error !== undefined && error !== null) {
+        throw CloudBaseSdkError.from(error)
+    }
     const code = raw['code']
     if (typeof code !== 'string' || code.trim().length === 0) return
     const message = typeof raw['message'] === 'string' && raw['message'].length > 0
