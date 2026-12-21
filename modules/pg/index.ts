@@ -15,6 +15,40 @@ export {
     isUniqueViolation,
 } from './errors'
 export { firstRow, firstValue, mapRows, toPgField, toPgMutationResult, toPgQueryResult } from './mapper'
+export {
+    PgPostgrest,
+    PgPostgrestBuilder,
+    compileFilters,
+    compileSelect,
+    createFilterContext,
+    parseSelect,
+    resolveOperator,
+} from './postgrest'
+export type {
+    PgFilterContextImpl,
+    PgFilterChunk,
+    PgFilterSpec,
+    PgMutationOptions,
+    PgOrderOptions,
+    PgPostgrestCountMode,
+    PgPostgrestError,
+    PgPostgrestExecutor,
+    PgPostgrestQuery,
+    PgPostgrestRelation,
+    PgPostgrestRelationMap,
+    PgPostgrestResponse,
+    PgPostgrestTable,
+    PgPostgrestThenable,
+    PgReferencedOptions,
+    PgRpcOptions,
+    PgSelectField,
+    PgSelectNode,
+    PgSelectOptions,
+    PgSelectProjection,
+    PgSimpleFilterOperator,
+    PgTextSearchOptions,
+    PgUpsertOptions,
+} from './postgrest'
 export { SqlFragment, escapeIdentifier, identifier, join, raw, sql, toPgStatement } from './sql'
 export {
     buildPgKvSchemaSql,

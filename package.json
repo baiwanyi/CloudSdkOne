@@ -15,6 +15,7 @@
         "./modules": "./modules/index.ts",
         "./modules/*": "./modules/*.ts",
         "./modules/pg": "./modules/pg/index.ts",
+        "./modules/pg/postgrest": "./modules/pg/postgrest/index.ts",
         "./modules/database": "./modules/database/index.ts",
         "./modules/storage": "./modules/storage/index.ts",
         "./modules/pg/store": "./modules/pg/store/index.ts",
