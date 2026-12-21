@@ -54,13 +54,12 @@ export function buildInitOptions(
     if (config.throw !== undefined) Reflect.set(options, 'throw', config.throw)
     if (config.debug !== undefined) Reflect.set(options, 'debug', config.debug)
     if (config.useWxCloud !== undefined) Reflect.set(options, 'useWxCloud', config.useWxCloud)
-    const authOptions: Record<string, unknown> = {
-        detectSessionInUrl: config.auth?.detectSessionInUrl ?? true,
+    // 显式字段与扩展字段统一透传，过滤 undefined 保持官方默认语义；detectSessionInUrl 默认 true
+    const authOptions: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(config.auth ?? {})) {
+        if (value !== undefined) authOptions[key] = value
     }
-    if (config.auth?.persistSession !== undefined) authOptions['persistSession'] = config.auth.persistSession
-    if (config.auth?.autoRefreshToken !== undefined) authOptions['autoRefreshToken'] = config.auth.autoRefreshToken
-    if (config.auth?.flowType !== undefined) authOptions['flowType'] = config.auth.flowType
-    if (config.auth?.emitEvent !== undefined) authOptions['emitEvent'] = config.auth.emitEvent
+    authOptions['detectSessionInUrl'] = config.auth?.detectSessionInUrl ?? true
     Reflect.set(options, 'auth', authOptions)
     if (config.lang) Reflect.set(options, 'lang', config.lang)
     if (config.context) Reflect.set(options, 'context', config.context)

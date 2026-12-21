@@ -125,4 +125,29 @@ describe('buildInitOptions', () => {
         const options = buildInitOptions({ env: 'env-1', throw: false }, storage)
         expect(options['throw']).toBe(false)
     })
+
+    it('auth 扩展字段原样透传给官方', () => {
+        const options = buildInitOptions({
+            env: 'env-1',
+            auth: {
+                storageKey: 'custom-auth-key',
+                queryParams: { tenant: 't1' },
+                skipAutoInitialize: true,
+            },
+        }, storage)
+        expect(options['auth']).toEqual({
+            detectSessionInUrl: true,
+            storageKey: 'custom-auth-key',
+            queryParams: { tenant: 't1' },
+            skipAutoInitialize: true,
+        })
+    })
+
+    it('auth 显式 undefined 字段不写入', () => {
+        const options = buildInitOptions({
+            env: 'env-1',
+            auth: { persistSession: undefined, flowType: 'pkce' },
+        }, storage)
+        expect(options['auth']).toEqual({ detectSessionInUrl: true, flowType: 'pkce' })
+    })
 })

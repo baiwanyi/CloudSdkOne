@@ -2,9 +2,9 @@
  * 云存储 Bucket 门面：基于官方 app.storage.from(bucket) 提供对象与 Bucket 管理能力。
  * 复用约定：对象方法参数与返回值沿用官方 { data, error } 契约与签名，不重复归一错误；
  * 可选构造配置 prefix 用于归属前缀校验，权限最终由 storage.objects 的 RLS 裁决。
- * 关键约束：配置 prefix 后对象路径必须位于调用方声明的归属前缀内（防跨租户访问）；
- * 同一 Bucket 的官方客户端实例被缓存，使 throwOnError/setHeader 配置对后续调用持续生效；
- * 列举按游标分页并限制总量，签名有效期不做额外硬性钳制。
+ * 关键约束：配置 prefix 后对象路径必须位于调用方声明的归属前缀内（防跨租户访问），
+ * listPaths/cleanupOrphans 的扫描前缀同样受归属校验；同一 Bucket 的官方客户端实例被缓存，
+ * 使 throwOnError/setHeader 配置对后续调用持续生效；列举按游标分页并限制总量，签名有效期不做额外硬性钳制。
  */
 import { CloudBaseSdkError } from '../../core'
 import { assertObjectPath, assertPathInPrefix, normalizePrefix } from './path'
@@ -95,13 +95,19 @@ export class BucketStorageService {
         return assertPathInPrefix(path, this.prefix)
     }
 
+    /** 校验归一化前缀是否位于门面归属前缀内（等于或位于其下），配置 prefix 时生效 */
+    private assertPrefixInScope(normalized: string): void {
+        if (this.prefix === undefined) return
+        if (normalized === this.prefix || normalized.startsWith(`${this.prefix}/`)) return
+        throw new CloudBaseSdkError('STORAGE_PATH_FORBIDDEN', 'permission', '对象路径不在允许的归属前缀范围内')
+    }
+
     /** 解析列举前缀：非空路径先做基础校验，配置 prefix 时再校验归属（允许省略、等于前缀或位于其下） */
     private resolveListPath(path: string | undefined): string | undefined {
         if (path === undefined || path.trim().length === 0) return this.prefix
         const normalized = normalizePrefix(path)
-        if (this.prefix === undefined) return path
-        if (normalized === this.prefix || normalized.startsWith(`${this.prefix}/`)) return path
-        throw new CloudBaseSdkError('STORAGE_PATH_FORBIDDEN', 'permission', '对象路径不在允许的归属前缀范围内')
+        this.assertPrefixInScope(normalized)
+        return path
     }
 
     // ── 对象管理（参数与返回对齐官方 app.storage.from(bucket) 契约） ──
@@ -222,6 +228,7 @@ export class BucketStorageService {
      */
     async listPaths(prefixPath: string, options?: BucketListOptions): Promise<BucketListResult> {
         const prefix = normalizePrefix(prefixPath)
+        this.assertPrefixInScope(prefix)
         const maxObjects = readPositiveInteger(options?.maxObjects, DEFAULT_LIST_MAX_OBJECTS, 'maxObjects ')
         const pageSize = readPositiveInteger(options?.pageSize, DEFAULT_LIST_PAGE_SIZE, 'pageSize ')
         const listPrefix = `${prefix}/`
@@ -256,7 +263,8 @@ export class BucketStorageService {
 
     /**
      * 孤儿对象清理：扫描前缀下对象，经 isReferenced 判定未引用者后批量删除。
-     * isReferenced 抛错时直接上抛且不执行删除；dryRun 只返回待删清单。
+     * isReferenced 抛错时直接上抛且不执行删除；dryRun 只返回待删清单；
+     * deleted 以官方 remove 返回的实际删除对象为准，不把部分失败的路径计入。
      */
     async cleanupOrphans(options: OrphanCleanupOptions): Promise<OrphanCleanupResult> {
         const listed = await this.listPaths(options.prefix, {
@@ -271,6 +279,9 @@ export class BucketStorageService {
             ? null
             : await this.files().remove(orphans.map((path) => this.resolvePath(path)))
         if (removed && removed.data === null) throw removed.error
-        return { scanned: listed.paths.length, orphans, deleted: orphans, isTruncated: listed.isTruncated }
+        // 以官方 remove 返回的实际删除对象为准，避免部分成功时把未删除路径计入 deleted
+        const deletedNames = new Set(removed?.data.map((item) => item.name) ?? [])
+        const deleted = orphans.filter((path) => deletedNames.has(path))
+        return { scanned: listed.paths.length, orphans, deleted, isTruncated: listed.isTruncated }
     }
 }

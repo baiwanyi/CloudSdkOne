@@ -280,4 +280,47 @@ describe('BucketStorageService 聚合工具', () => {
         const removeCall = calls.find((call) => call.method === 'remove')
         expect(removeCall?.args).toEqual([['users/u1/b.png']])
     })
+
+    it('配置 prefix 时 listPaths/cleanupOrphans 拒绝越权扫描前缀', async () => {
+        const { service, calls } = createStub('users/u1')
+        await expectSdkError(() => service.listPaths('users/u2'), 'STORAGE_PATH_FORBIDDEN')
+        await expectSdkError(
+            () => service.cleanupOrphans({ prefix: 'users/u2', isReferenced: () => true }),
+            'STORAGE_PATH_FORBIDDEN',
+        )
+        expect(calls.filter((call) => call.method === 'list')).toHaveLength(0)
+    })
+
+    it('配置 prefix 时允许等于前缀（含尾部斜杠）的扫描前缀', async () => {
+        const { service } = createStub('users/u1')
+        await expect(service.listPaths('users/u1')).resolves.toBeDefined()
+        await expect(service.listPaths('users/u1/')).resolves.toBeDefined()
+    })
+
+    it('cleanupOrphans 的 deleted 只含官方 remove 实际删除的对象', async () => {
+        const calls: CallRecord[] = []
+        const fileClient = {
+            list: (): unknown => Promise.resolve({
+                data: {
+                    objects: [{ name: 'users/u1/a.png' }, { name: 'users/u1/b.png' }],
+                    hasNext: false,
+                },
+                error: null,
+            }),
+            // 官方只确认删除了 b.png，a.png 虽请求但未确认
+            remove: (paths: unknown[]): unknown => {
+                calls.push({ method: 'remove', args: [paths] })
+                return Promise.resolve({ data: [{ name: 'users/u1/b.png' }], error: null })
+            },
+        }
+        const app = { raw: { storage: { from: (): unknown => fileClient } } }
+        const service = new BucketStorageService(app as never, { bucket: 'b' })
+        const result = await service.cleanupOrphans({
+            prefix: 'users/u1',
+            isReferenced: (): boolean => false,
+        })
+        expect(result.orphans).toEqual(['users/u1/a.png', 'users/u1/b.png'])
+        expect(result.deleted).toEqual(['users/u1/b.png'])
+        expect(calls).toHaveLength(1)
+    })
 })

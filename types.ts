@@ -93,7 +93,7 @@ export interface CloudBaseConfig {
     debug?: boolean
     /** 微信小程序 signInWithOpenId / signInWithPhoneAuth 是否经微信云开发发送请求 */
     useWxCloud?: boolean
-    /** 认证行为配置（对齐官方 GoTrue 初始化参数） */
+    /** 认证行为配置：显式字段保留类型约束，其余字段原样透传给官方 GoTrue 初始化 */
     auth?: {
         detectSessionInUrl?: boolean | ((url: URL, params: Record<string, string>) => boolean)
         /** 是否把登录态写入本地存储，显式设置后优先于 persistence */
@@ -104,6 +104,8 @@ export interface CloudBaseConfig {
         flowType?: 'implicit' | 'pkce'
         /** 会话变化是否触发事件，默认 true */
         emitEvent?: boolean
+        /** 扩展字段（如 storageKey/queryParams 等）原样透传，由官方 SDK 解释 */
+        [key: string]: unknown
     }
     /** 自定义登录私钥（服务端签发 ticket 使用），字段名在组装时映射为官方 snake_case */
     credentials?: {
