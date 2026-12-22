@@ -1,8 +1,11 @@
-# CloudBase SDK（cloudsdkone）
+# CloudSdkOne
 
-> 内部 SDK · Node.js ≥ 18 · 基于 `@cloudbase/js-sdk@4.1.0-beta.4`
+提供认证、文档数据库、实时推送、关系型数据库、云存储、AI 六大模块门面，统一实例创建与类型转出，沿用 `{ data, error }` 契约；另含安全校验、V4 响应归一与 Node 专用 PG 直连。
 
-`cloudsdkone` 是 `cloudfunctionone` 通过 pnpm workspace 引用的内部 CloudBase SDK，不作为独立产品发布。它基于官方 v4 SDK 提供六大模块门面（认证、文档数据库、实时推送、关系型数据库、云存储、AI），统一收口实例创建、参数校验与类型转出，底层完全复用官方 API 与 `{ data, error }` 契约；另提供实例管理、安全校验、通用工具、V4 云函数响应归一，以及 Node 专用 PostgreSQL 直连。
+## 技术栈
+
+- Node.js ≥ 18
+- `@cloudbase/js-sdk@4.1.0-beta.4`：唯一同时具备 `rdb` / `realtime` / `ai` / `storage.from` 全部 v4 能力的版本
 
 ## 特性
 
@@ -15,8 +18,6 @@
 
 ## 安装
 
-本项目为 `private: true` 的内部包，通过 workspace 引用，不发布到 npm：
-
 ```json
 {
     "dependencies": {
@@ -24,8 +25,6 @@
     }
 }
 ```
-
-运行环境要求 Node.js ≥ 18。锁定 `@cloudbase/js-sdk@4.1.0-beta.4` —— 唯一同时具备 `rdb` / `realtime` / `ai` / `storage.from` 全部 v4 能力的版本（稳定版 4.0.0 缺少这些能力），不引入已停止维护的 `@cloudbase/node-sdk`。
 
 ## 快速开始
 
