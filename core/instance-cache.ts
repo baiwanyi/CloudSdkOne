@@ -1,11 +1,10 @@
 /**
  * 应用实例 LRU 缓存：按完整配置指纹复用实例，容量打满时淘汰最久未访问者。
  * 复用约定：缓存键构造只依赖 CloudBaseConfig，不感知具体实例类型；淘汰副作用由调用方注入；
- * 本模块不引用 CloudBaseApp，避免实例管理与业务类互相依赖。
+ * 本模块不引用 CloudBaseApp，避免实例管理与业务类互相依赖；指纹摘要用纯 JS 同步实现，兼容 Node 与浏览器。
  * 关键约束：访问命中要刷新到 Map 末尾；淘汰回调在删除条目后执行，避免回调重入时读到待淘汰实例；
  * 指纹覆盖全部凭证字段但只输出摘要，不泄露原文。
  */
-import { createHash } from 'crypto'
 import type { CloudBaseConfig } from '../types'
 import { CloudBaseSdkError } from './errors'
 
@@ -25,6 +24,18 @@ export interface InstanceCache<T> {
     values(): T[]
     /** 清空缓存 */
     clear(): void
+}
+
+/** 同步生成 64 位 FNV-1a 摘要，避免 Node 内置 crypto 被浏览器打包器 externalize */
+function digest(input: string): string {
+    const offset = 0xcbf29ce484222325n
+    const prime = 0x100000001b3n
+    const mask = 0xffffffffffffffffn
+    let hash = offset
+    for (const char of input) {
+        hash = (hash ^ BigInt(char.codePointAt(0) ?? 0)) * prime & mask
+    }
+    return hash.toString(16).padStart(16, '0')
 }
 
 /** 对 context 做有界、确定性序列化：拒绝循环引用，Map/Set 转有序条目 */
@@ -69,27 +80,25 @@ export function createInstanceCache<T>(maxEntries: number, onEvict: (value: T) =
     const entries = new Map<string, T>()
 
     function buildKey(config: CloudBaseConfig): string {
-        const fingerprint = createHash('sha256')
-            .update(JSON.stringify({
-                env: config.env ?? '',
-                secretId: config.secretId ?? '',
-                secretKey: config.secretKey ?? '',
-                sessionToken: config.sessionToken ?? '',
-                accessKey: config.accessKey ?? '',
-                region: config.region ?? '',
-                endPointMode: config.endPointMode ?? '',
-                authMode: config.authMode ?? '',
-                throw: config.throw ?? null,
-                timeout: config.timeout ?? 0,
-                lang: config.lang ?? '',
-                persistence: config.persistence ?? '',
-                debug: config.debug ?? false,
-                useWxCloud: config.useWxCloud ?? false,
-                auth: config.auth ?? {},
-                credentials: config.credentials ?? {},
-                context: serializeContext(config.context ?? {}),
-            }))
-            .digest('hex')
+        const fingerprint = digest(JSON.stringify({
+            env: config.env ?? '',
+            secretId: config.secretId ?? '',
+            secretKey: config.secretKey ?? '',
+            sessionToken: config.sessionToken ?? '',
+            accessKey: config.accessKey ?? '',
+            region: config.region ?? '',
+            endPointMode: config.endPointMode ?? '',
+            authMode: config.authMode ?? '',
+            throw: config.throw ?? null,
+            timeout: config.timeout ?? 0,
+            lang: config.lang ?? '',
+            persistence: config.persistence ?? '',
+            debug: config.debug ?? false,
+            useWxCloud: config.useWxCloud ?? false,
+            auth: config.auth ?? {},
+            credentials: config.credentials ?? {},
+            context: serializeContext(config.context ?? {}),
+        }))
         return `env:${config.env ?? ''}:${fingerprint}`
     }
 

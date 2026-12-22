@@ -31,7 +31,7 @@ describe('buildInitOptions', () => {
             region: 'ap-gz',
             timeout: 1000,
             accessKey: 'ak',
-            endPointMode: 'GATEWAY',
+            endPointMode: 'CLOUD_API',
             persistence: 'local',
             auth: { detectSessionInUrl: true },
         })

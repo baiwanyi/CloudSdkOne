@@ -77,7 +77,7 @@ export interface CloudBaseConfig {
     sessionToken?: string
     /** 地域，默认 ap-shanghai */
     region?: string
-    /** 接入模式：GATEWAY 走官方网关（推荐），CLOUD_API 为旧路径 */
+    /** 接入模式：默认 CLOUD_API（Web 端 auth 的 x-supabase-api-version 头仅该域名允许）；GATEWAY 走官方网关 */
     endPointMode?: 'GATEWAY' | 'CLOUD_API'
     /** 认证模式：supabase（默认）下业务错误返回对象，cloudbase 下默认抛错 */
     authMode?: AuthMode
