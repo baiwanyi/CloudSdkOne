@@ -1,10 +1,11 @@
 /**
- * 认证服务门面测试：覆盖方法透传、客户端缺失与 createTicket 的三个异常分支。
- * 复用约定：用可控桩 GoTrue 客户端验证参数与返回值原样透传，不发起真实认证请求。
- * 关键约束：createTicket 客户端不可用/方法缺失/返回非字符串分别归一为带码 CloudBaseSdkError。
+ * 认证服务门面测试：覆盖 V4 GoTrue 透传、V3 CloudBase Auth 守卫与 createTicket 异常分支。
+ * 复用约定：用可控桩客户端验证参数与返回值原样透传，不发起真实认证请求。
+ * 关键约束：createTicket 客户端不可用/方法缺失/返回非字符串分别归一为带码 CloudBaseSdkError；
+ * V3 门面先用独有方法守卫确认客户端形态，避免把 GoTrue 实例误当 V3 使用。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { AuthService } from '../modules/auth'
+import { AuthService, CloudbaseAuthService } from '../modules/auth'
 import { CloudBaseSdkError } from '../core'
 import type { CloudBaseApp } from '../core'
 
@@ -69,5 +70,42 @@ describe('AuthService.createTicket', () => {
     it('上述异常均为 CloudBaseSdkError', async () => {
         const auth = new AuthService(appWithAuth({}))
         await expect(auth.createTicket('u1')).rejects.toBeInstanceOf(CloudBaseSdkError)
+    })
+})
+
+/** 构造带 v3 独有方法的桩客户端 */
+function v3Client(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+        getVerification: vi.fn(),
+        signInWithOtp: vi.fn(),
+        reauthenticate: vi.fn(),
+        getSession: vi.fn(),
+        ...overrides,
+    }
+}
+
+describe('CloudbaseAuthService 守卫与透传', () => {
+    it('v3 客户端的 reauthenticate 原样透传 data.updateUser 闭包', async () => {
+        const updateUser = vi.fn().mockResolvedValue({ data: { user: { id: 'u1' } }, error: null })
+        const result = { data: { updateUser }, error: null }
+        const reauthenticate = vi.fn().mockResolvedValue(result)
+        const auth = new CloudbaseAuthService(appWithAuth(v3Client({ reauthenticate })))
+        expect(await auth.reauthenticate()).toBe(result)
+        expect(reauthenticate).toHaveBeenCalledWith()
+    })
+
+    it('v3 客户端的 signInWithOtp 原样透传 Authorization 参数', async () => {
+        const result = { data: { verifyOtp: vi.fn() }, error: null }
+        const signInWithOtp = vi.fn().mockResolvedValue(result)
+        const auth = new CloudbaseAuthService(appWithAuth(v3Client({ signInWithOtp })))
+        const credentials = { email: 'a@b.com', options: { shouldCreateUser: false } }
+        expect(await auth.signInWithOtp(credentials)).toBe(result)
+        expect(signInWithOtp).toHaveBeenCalledWith(credentials)
+    })
+
+    it('GoTrue 客户端缺少 v3 独有方法时抛 AUTH_UNAVAILABLE', () => {
+        const auth = new CloudbaseAuthService(appWithAuth({ mfa: {}, signInWithOtp: vi.fn() }))
+        expect(() => auth.client).toThrow(CloudBaseSdkError)
+        expect(() => auth.client).toThrow('当前认证客户端不是 CloudBase Auth')
     })
 })
