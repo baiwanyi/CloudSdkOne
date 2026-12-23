@@ -11,17 +11,20 @@ import type { AggregateResult, CountResult, GetResult, RemoveResult, SetResult, 
 import type { Chain } from './chain'
 import { CloudBaseSdkError, isRecord, readDataArray, readNumber, readString, withRetry } from '../../core'
 
-/** 检查响应体顶层失败信号：非空 error 或非空业务 code 都按失败抛出，避免被归一为“空结果成功” */
+/** 检查响应体失败信号：非空 error 或顶层/ data 中的业务 code 都按失败抛出，避免被归一为“空结果成功” */
 function assertNoFailureCode(raw: unknown): void {
     if (!isRecord(raw)) return
     const error = raw['error']
     if (error !== undefined && error !== null) {
         throw CloudBaseSdkError.from(error)
     }
-    const code = raw['code']
+    // V4 文档库将集合缺失等业务码放在 data.code；成功查询的 data 为数组或含 list
+    const data = raw['data']
+    const source = isRecord(data) && !('list' in data) ? data : raw
+    const code = source['code']
     if (typeof code !== 'string' || code.trim().length === 0) return
-    const message = typeof raw['message'] === 'string' && raw['message'].length > 0
-        ? raw['message']
+    const message = typeof source['message'] === 'string' && source['message'].length > 0
+        ? source['message']
         : `数据库操作失败：${code}`
     const requestId = raw['requestId']
     throw CloudBaseSdkError.from({

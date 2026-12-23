@@ -49,7 +49,7 @@ export function buildInitOptions(
             env_id: config.credentials.envId,
         })
     }
-    Reflect.set(options, 'endPointMode', config.endPointMode ?? 'CLOUD_API')
+    Reflect.set(options, 'endPointMode', config.endPointMode ?? 'GATEWAY')
     if (config.authMode) Reflect.set(options, 'authMode', config.authMode)
     if (config.throw !== undefined) Reflect.set(options, 'throw', config.throw)
     if (config.debug !== undefined) Reflect.set(options, 'debug', config.debug)
