@@ -17,6 +17,10 @@ export type V3VerifyOtpCallbackParams = Parameters<V3VerifyOtpCallback>[0]
 export type V3UpdatePasswordCallback = NonNullable<Awaited<ReturnType<CloudbaseAuth['reauthenticate']>>['data']['updateUser']>
 /** 改密闭包入参 */
 export type V3UpdateUserAttributes = Parameters<V3UpdatePasswordCallback>[0]
+/** 注册入参 */
+export type V3SignUpCredentials = Parameters<CloudbaseAuth['signUp']>[0]
+/** 注册响应（可能携带 session 或 verifyOtp 闭包） */
+export type V3SignUpResponse = Awaited<ReturnType<CloudbaseAuth['signUp']>>
 export type {
     AuthResponse as V3AuthResponse,
     AuthOtpResponse as V3AuthOtpResponse,

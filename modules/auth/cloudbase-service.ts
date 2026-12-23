@@ -41,6 +41,10 @@ export class CloudbaseAuthService {
         return this.client.signInWithPassword(credentials)
     }
 
+    signUp(credentials: Parameters<CloudbaseAuthClient['signUp']>[0]): ReturnType<CloudbaseAuthClient['signUp']> {
+        return this.client.signUp(credentials)
+    }
+
     signInWithOtp(credentials: Parameters<CloudbaseAuthClient['signInWithOtp']>[0]): ReturnType<CloudbaseAuthClient['signInWithOtp']> {
         return this.client.signInWithOtp(credentials)
     }
