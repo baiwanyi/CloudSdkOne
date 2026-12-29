@@ -10,7 +10,7 @@ import { CloudBaseSdkError } from './errors'
 import { isRecord } from './guards'
 import { buildInitOptions } from './init-options'
 import { createInstanceCache, type InstanceCache } from './instance-cache'
-import { clearAllMemoryStorage, createMemoryStorage } from './memory-storage'
+import { clearAllMemoryStorage, createPersistentStorage } from './memory-storage'
 import { toSdkContext } from './wechat-context'
 import type { CloudBaseConfig, DatabaseConfig, ICallFunctionResponse, ISendTemplateNotificationResult, ITemplateNotifyReq, ParseContextResult, Result } from '../types'
 
@@ -103,7 +103,8 @@ export class CloudBaseApp {
 
     /** 初始化底层 v4 SDK（同步） */
     private initApp(): void {
-        this.app = cloudbase.init(buildInitOptions(this.config, createMemoryStorage(this.config.env ?? '')))
+        const storage = createPersistentStorage(this.config.persistence ?? 'local', this.config.env ?? '')
+        this.app = cloudbase.init(buildInitOptions(this.config, storage))
     }
 
     /** 获取底层 SDK 应用实例（同步） */

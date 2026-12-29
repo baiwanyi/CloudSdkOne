@@ -3,8 +3,9 @@
  * 复用约定：buildInitOptions 为纯函数，测试传入内存存储桩，不触发 SDK 初始化。
  * 关键约束：credentials 必须映射为官方 snake_case，context/lang 仅经 Reflect 注入。
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { buildInitOptions, type MemoryStorage } from '../core/init-options'
+import { createPersistentStorage } from '../core/memory-storage'
 
 const storage: MemoryStorage = {
     mode: 'memory',
@@ -149,5 +150,41 @@ describe('buildInitOptions', () => {
             auth: { persistSession: undefined, flowType: 'pkce' },
         }, storage)
         expect(options['auth']).toEqual({ detectSessionInUrl: true, flowType: 'pkce' })
+    })
+})
+
+describe('createPersistentStorage', () => {
+    it('persistence 为 none 时返回内存存储', async () => {
+        const store = createPersistentStorage('none', 'env-x')
+        expect(store.mode).toBe('sync')
+        await store.setItem('token', 't1')
+        expect(await store.getItem('token')).toBe('t1')
+        store.removeItemSync('token')
+        expect(store.getItemSync('token')).toBeNull()
+    })
+
+    it('浏览器 local 模式使用 localStorage 并按环境隔离键名', async () => {
+        const backing = new Map<string, string>()
+        const webStorage = {
+            get length() {
+                return backing.size
+            },
+            key: (index: number): string | null => Array.from(backing.keys())[index] ?? null,
+            getItem: (key: string): string | null => backing.get(key) ?? null,
+            setItem: (key: string, value: string): void => {
+                backing.set(key, value)
+            },
+            removeItem: (key: string): void => {
+                backing.delete(key)
+            },
+        }
+        vi.stubGlobal('window', { localStorage: webStorage, sessionStorage: webStorage })
+        const store = createPersistentStorage('local', 'env-y')
+        await store.setItem('session', 's1')
+        expect(backing.get('env-y\u0000session')).toBe('s1')
+        expect(store.getItemSync('session')).toBe('s1')
+        store.clear()
+        expect(backing.size).toBe(0)
+        vi.unstubAllGlobals()
     })
 })
