@@ -42,6 +42,7 @@ export function buildInitOptions(
     if (config.secretKey) Reflect.set(options, 'secretKey', config.secretKey)
     if (config.sessionToken) Reflect.set(options, 'sessionToken', config.sessionToken)
     if (config.accessKey) Reflect.set(options, 'accessKey', config.accessKey)
+    if (config.access) Reflect.set(options, 'access', config.access)
     if (config.credentials) {
         Reflect.set(options, 'credentials', {
             private_key: config.credentials.privateKey,

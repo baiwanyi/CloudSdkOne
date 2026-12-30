@@ -69,6 +69,8 @@ export interface CloudBaseConfig {
     env?: string
     /** Publishable Key，前端免密访问使用 */
     accessKey?: string
+    /** 网关接入方式：public 走公网网关，vpc 走内网网关；缺省时 SCF/CBF 环境由 SDK 自动选择 vpc */
+    access?: 'public' | 'vpc'
     /** 腾讯云 SecretId，服务端使用 */
     secretId?: string
     /** 腾讯云 SecretKey，服务端使用 */

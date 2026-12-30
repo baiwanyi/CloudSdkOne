@@ -21,6 +21,14 @@ const DEFAULT_LIST_PAGE_SIZE = 100
 /** cleanupOrphans 判定引用的并发上限：避免逐条串行 N+1，同时控制下游压力 */
 const ORPHAN_CHECK_CONCURRENCY = 8
 
+/** 签名 URL 中存储网关前缀被重复拼接的形态：服务端返回路径已含 /v1/storages，SDK 拼网关地址时又叠加一次 */
+const DUPLICATED_STORAGE_PREFIX = /(\/v1\/storages)(?:\/v1\/storages)+(?=\/)/gu
+
+/** 归一化 SDK 返回的签名 URL，折叠重复的 /v1/storages 前缀，避免网关按未匹配路由拒绝凭据 */
+function normalizeSignedUrl(url: string): string {
+    return url.replace(DUPLICATED_STORAGE_PREFIX, '$1')
+}
+
 /** 服务依赖端口：只需 raw.storage.from(bucket) 与 Bucket 管理 API */
 export interface BucketStorageApp {
     readonly raw: CloudBaseApp['raw']
@@ -161,17 +169,32 @@ export class BucketStorageService {
 
     /** 生成单个对象签名下载 URL（expiresIn 单位秒） */
     createSignedUrl(path: string, expiresIn: number, options?: SignedUrlOptions): ReturnType<BucketFileApi['createSignedUrl']> {
-        return this.files().createSignedUrl(this.resolvePath(path), expiresIn, options)
+        return this.files().createSignedUrl(this.resolvePath(path), expiresIn, options).then((result) => {
+            if (result.data === null) return result
+            return { data: { fullSignedURL: normalizeSignedUrl(result.data.fullSignedURL) }, error: null }
+        })
     }
 
     /** 批量生成对象签名下载 URL */
     createSignedUrls(paths: readonly string[], expiresIn: number, options?: SignedUrlOptions): ReturnType<BucketFileApi['createSignedUrls']> {
-        return this.files().createSignedUrls(paths.map((path) => this.resolvePath(path)), expiresIn, options)
+        return this.files().createSignedUrls(paths.map((path) => this.resolvePath(path)), expiresIn, options).then((result) => {
+            if (result.data === null) return result
+            return {
+                data: result.data.map((item) => ({
+                    ...item,
+                    fullSignedURL: item.fullSignedURL === null ? null : normalizeSignedUrl(item.fullSignedURL),
+                })),
+                error: null,
+            }
+        })
     }
 
     /** 生成签名上传 URL（第一阶段），返回与 uploadToSignedUrl 配合的 token */
     createSignedUploadUrl(path: string, options?: { upsert?: boolean }): ReturnType<BucketFileApi['createSignedUploadUrl']> {
-        return this.files().createSignedUploadUrl(this.resolvePath(path), options)
+        return this.files().createSignedUploadUrl(this.resolvePath(path), options).then((result) => {
+            if (result.data === null) return result
+            return { data: { ...result.data, fullSignedURL: normalizeSignedUrl(result.data.fullSignedURL) }, error: null }
+        })
     }
 
     /** 凭签名 token 上传对象（第二阶段，无需登录态） */

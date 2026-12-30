@@ -45,6 +45,11 @@ describe('buildInitOptions', () => {
         expect(options['persistence']).toBe('local')
     })
 
+    it('显式网关接入方式透传给 SDK', () => {
+        const options = buildInitOptions({ env: 'env-1', access: 'public' }, storage)
+        expect(options['access']).toBe('public')
+    })
+
     it('透传 debug、useWxCloud 与认证字段', () => {
         const options = buildInitOptions({
             env: 'env-1',

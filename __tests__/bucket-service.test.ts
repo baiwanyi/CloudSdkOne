@@ -73,15 +73,32 @@ function createStub(prefix?: string): { service: BucketStorageService; calls: Ca
         },
         createSignedUrl: (...args: unknown[]): unknown => {
             calls.push({ method: 'createSignedUrl', args })
-            return Promise.resolve({ data: { fullSignedURL: 'https://signed' }, error: null })
+            return Promise.resolve({
+                data: { fullSignedURL: 'https://host/v1/storages/v1/storages/object/sign/b/a.png' },
+                error: null,
+            })
         },
         createSignedUrls: (...args: unknown[]): unknown => {
             calls.push({ method: 'createSignedUrls', args })
-            return Promise.resolve({ data: [], error: null })
+            return Promise.resolve({
+                data: [{
+                    path: 'users/u1/a.png',
+                    fullSignedURL: 'https://host/v1/storages/v1/storages/object/sign/b/a.png',
+                    error: null,
+                }],
+                error: null,
+            })
         },
         createSignedUploadUrl: (...args: unknown[]): unknown => {
             calls.push({ method: 'createSignedUploadUrl', args })
-            return Promise.resolve({ data: { fullSignedURL: 'https://upload', token: 'token', path: 'a' }, error: null })
+            return Promise.resolve({
+                data: {
+                    fullSignedURL: 'https://host/v1/storages/v1/storages/object/upload/sign/b/a',
+                    token: 'token',
+                    path: 'a',
+                },
+                error: null,
+            })
         },
         uploadToSignedUrl: (...args: unknown[]): unknown => {
             calls.push({ method: 'uploadToSignedUrl', args })
@@ -167,13 +184,28 @@ describe('BucketStorageService 官方签名透传', () => {
     it('签名 URL 方法按官方 (path, expiresIn, options?) 调用且不施加 900 秒上限', async () => {
         const { service, calls } = createStub()
         const signed = await service.createSignedUrl('users/u1/a.png', 3600, { download: 'a.png' })
-        expect(signed).toEqual({ data: { fullSignedURL: 'https://signed' }, error: null })
+        expect(signed).toEqual({
+            data: { fullSignedURL: 'https://host/v1/storages/object/sign/b/a.png' },
+            error: null,
+        })
         expect(calls[0]).toEqual({ method: 'createSignedUrl', args: ['users/u1/a.png', 3600, { download: 'a.png' }] })
 
-        await service.createSignedUrls(['users/u1/a.png'], 1800, { download: true })
+        const signedBatch = await service.createSignedUrls(['users/u1/a.png'], 1800, { download: true })
+        expect(signedBatch).toEqual({
+            data: [{ path: 'users/u1/a.png', fullSignedURL: 'https://host/v1/storages/object/sign/b/a.png', error: null }],
+            error: null,
+        })
         expect(calls[1]).toEqual({ method: 'createSignedUrls', args: [['users/u1/a.png'], 1800, { download: true }] })
 
-        await service.createSignedUploadUrl('users/u1/a.png', { upsert: true })
+        const signedUpload = await service.createSignedUploadUrl('users/u1/a.png', { upsert: true })
+        expect(signedUpload).toEqual({
+            data: {
+                fullSignedURL: 'https://host/v1/storages/object/upload/sign/b/a',
+                token: 'token',
+                path: 'a',
+            },
+            error: null,
+        })
         expect(calls[2]).toEqual({ method: 'createSignedUploadUrl', args: ['users/u1/a.png', { upsert: true }] })
 
         await service.uploadToSignedUrl('users/u1/a.png', 'token', new Uint8Array([1]), { upsert: true })

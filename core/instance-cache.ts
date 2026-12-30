@@ -86,6 +86,7 @@ export function createInstanceCache<T>(maxEntries: number, onEvict: (value: T) =
             secretKey: config.secretKey ?? '',
             sessionToken: config.sessionToken ?? '',
             accessKey: config.accessKey ?? '',
+            access: config.access ?? '',
             region: config.region ?? '',
             endPointMode: config.endPointMode ?? '',
             authMode: config.authMode ?? '',
