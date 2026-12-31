@@ -4,11 +4,11 @@
  * 关键约束：条件更新以 RETURNING 行数为准；限流窗口键包含时间片；校验异常统一为 PgSdkError。
  */
 import { describe, expect, it, vi } from 'vitest'
+import type { PgRow, PgStoreExecutor } from '../modules/pg'
 import {
     PgSdkError, createPgCircuitStore, createPgIdempotencyStore, createPgKvStore,
     createPgQuotaStore, createPgWindowLimiter,
 } from '../modules/pg'
-import type { PgRow, PgStoreExecutor } from '../modules/pg'
 
 vi.mock('@cloudbase/js-sdk', () => ({
     default: {

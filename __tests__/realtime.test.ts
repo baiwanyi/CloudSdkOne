@@ -4,14 +4,12 @@
  * 关键约束：registerRealtimeJs 与 5 个运行时枚举须为可取值导出，类型导出无法替代。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { RealtimeService, postgresChangesFilter, registerRealtimeJs } from '../modules/realtime/index'
-import {
+import { RealtimeService, postgresChangesFilter, registerRealtimeJs,
     REALTIME_CHANNEL_STATES,
     REALTIME_LISTEN_TYPES,
     REALTIME_POSTGRES_CHANGES_LISTEN_EVENT,
     REALTIME_PRESENCE_LISTEN_EVENTS,
-    REALTIME_SUBSCRIBE_STATES,
-} from '../modules/realtime/index'
+    REALTIME_SUBSCRIBE_STATES } from '../modules/realtime/index'
 
 interface StubClient {
     channel: ReturnType<typeof vi.fn>

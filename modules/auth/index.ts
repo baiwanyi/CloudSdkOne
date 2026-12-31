@@ -3,11 +3,12 @@
  * 复用约定：消费端按 authMode 选择对应门面，类型直接复用官方定义不自建副本。
  * 关键约束：本 barrel 仅聚合导出，不触发认证初始化。
  */
+import type { Auth as CloudbaseAuth } from '@cloudbase/js-sdk/auth'
+
 export { AuthService } from './service'
 export type { AuthClientInstance } from './service'
 export { CloudbaseAuthService } from './cloudbase-service'
 export type { CloudbaseAuthClient } from './cloudbase-service'
-import type { Auth as CloudbaseAuth } from '@cloudbase/js-sdk/auth'
 
 /** signInWithOtp 返回的验证码校验闭包 */
 export type V3VerifyOtpCallback = NonNullable<Awaited<ReturnType<CloudbaseAuth['signInWithOtp']>>['data']['verifyOtp']>

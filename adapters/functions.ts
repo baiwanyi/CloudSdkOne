@@ -4,8 +4,8 @@
  * 关键约束：仅透传官方字段，本地选项（callback/retry 等）不得进入底层；
  * 归一保留 2xx 成功语义——含 result 即成功，缺失 result 且带 code/message 判为失败。
  */
-import { CloudBaseSdkError } from '../core'
 import type { ICallFunctionResponse } from '../types'
+import { CloudBaseSdkError } from '../core'
 
 /** 官方 callFunction 接受的字段白名单：对齐 V4（含函数型云托管的 type/method/path/header） */
 const FUNCTION_OPTION_KEYS = ['name', 'data', 'type', 'method', 'path', 'header', 'parse', 'query', 'search'] as const
@@ -38,8 +38,8 @@ export interface NormalizedFunctionResponse<T = unknown> {
 export function normalizeFunctionResponse<T = unknown>(response: ICallFunctionResponse<T>): NormalizedFunctionResponse<T> {
     const requestId = typeof response.requestId === 'string' ? response.requestId : ''
     const result = response.result
-    const succeeded = 'result' in response
-    if (succeeded) {
+    const hasResult = 'result' in response
+    if (hasResult) {
         return { requestId, result: result ?? null, code: null, message: null }
     }
     return {

@@ -8,17 +8,17 @@
  * 关联外键缺失时从系统目录懒加载。
  */
 
-import { escapeIdentifier } from '../sql'
-import { isRecord } from '../../../core/guards'
 import { compileFilters, createFilterContext } from './filters'
 import { collectEmbedTables, compileSelect, parseSelect, resolveRelation } from './select'
+import type { PgQueryResult, PgRow } from '../types'
 import type { PgEmbedMatch, PgFilterContextImpl } from './filters'
+import type { PgEmbedModifier, PgEmbedOrder, PgPostgrestRelation, PgPostgrestRelationMap, PgRelationLoader, PgSelectNode } from './select'
 import type {
     PgFilterSpec, PgOrderOptions, PgOrderSpec, PgOverrideTypesOptions, PgPostgrestExecutor,
     PgPostgrestError, PgPostgrestQuery, PgPostgrestResponse, PgReferencedOptions, PgTextSearchOptions,
 } from './types'
-import type { PgEmbedModifier, PgEmbedOrder, PgPostgrestRelation, PgPostgrestRelationMap, PgRelationLoader, PgSelectNode } from './select'
-import type { PgQueryResult, PgRow } from '../types'
+import { isRecord } from '../../../core/guards'
+import { escapeIdentifier } from '../sql'
 
 /** 操作类型：决定 SQL 生成骨架 */
 type PgOperation = 'select' | 'insert' | 'update' | 'upsert' | 'delete' | 'rpc'
@@ -131,20 +131,20 @@ function parseEmbedOrderTarget(column: string): { referencedTable: string; colum
 /** 合并嵌入关联的分页配置（同一引用表多次 limit/range 时最后配置生效） */
 function mergeEmbedLimit(limits: readonly PgEmbedLimit[], table: string, patch: { limit?: number; offset?: number }): PgEmbedLimit[] {
     const next: PgEmbedLimit[] = []
-    let matched = false
+    let isMatched = false
     for (const item of limits) {
         if (item.table !== table) {
             next.push(item)
             continue
         }
-        matched = true
+        isMatched = true
         next.push({
             table,
             ...(patch.limit !== undefined || item.limit !== undefined ? { limit: patch.limit ?? item.limit } : {}),
             ...(patch.offset !== undefined || item.offset !== undefined ? { offset: patch.offset ?? item.offset } : {}),
         })
     }
-    if (!matched) next.push({ table, ...patch })
+    if (!isMatched) next.push({ table, ...patch })
     return next
 }
 
@@ -672,14 +672,14 @@ export class PgPostgrestBuilder<T> implements PgPostgrestQuery<T> {
             }
 
             const isHead = this.state.head || this.state.rpcHead
-            const needsExactCount = this.state.count === 'exact' && !isHead
-            const sql = this.buildReadSql(context, relations, false, needsExactCount).text
+            const isExactCountRequired = this.state.count === 'exact' && !isHead
+            const sql = this.buildReadSql(context, relations, false, isExactCountRequired).text
             const result = await this.runQuery(sql, context.values)
             // 从窗口列读取总数并剥离内部列，避免 __pg_total 出现在返回数据中
-            const rawTotal = needsExactCount ? result.rows[0]?.['__pg_total'] : undefined
+            const rawTotal = isExactCountRequired ? result.rows[0]?.['__pg_total'] : undefined
             const parsedTotal = rawTotal === undefined ? 0 : Number(rawTotal)
-            const total = needsExactCount && Number.isFinite(parsedTotal) ? parsedTotal : needsExactCount ? 0 : undefined
-            const rows = needsExactCount
+            const total = isExactCountRequired && Number.isFinite(parsedTotal) ? parsedTotal : isExactCountRequired ? 0 : undefined
+            const rows = isExactCountRequired
                 ? result.rows.map((row): PgRow => {
                     const copy: PgRow = { ...row }
                     delete copy['__pg_total']

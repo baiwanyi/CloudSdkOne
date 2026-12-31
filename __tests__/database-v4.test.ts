@@ -4,10 +4,9 @@
  * 关键约束：数字文档 ID 须放行，get 须保留官方 total/requestId，limit 默认 100。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { DatabaseService } from '../modules/database/service'
-import { CloudBaseApp } from '../core'
+import { CloudBaseApp, CloudBaseSdkError } from '../core'
 import { sanitizeLimit, validateDocId } from '../modules/database/guard'
-import { CloudBaseSdkError } from '../core'
+import { DatabaseService } from '../modules/database/service'
 
 const databaseMock = vi.fn<(config?: unknown) => unknown>(() => ({}))
 

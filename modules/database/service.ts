@@ -9,11 +9,9 @@ import { CollectionHandle } from './collection-handle'
 import { validateCollectionName } from './guard'
 import { TransactionScope } from './transaction-scope'
 import type { CloudBaseApp } from '../../core'
-import type { DatabaseConfig } from '../../types'
-import type {
+import type { DatabaseConfig,
     GeoIntersectsOptions, GeoNearOptions, GeoWithinOptions,
-    QueryOperator, UpdateOperator,
-} from '../../types'
+    QueryOperator, UpdateOperator } from '../../types'
 import type { Chain } from './chain'
 import { CloudBaseSdkError, isFunction, isRecord } from '../../core'
 

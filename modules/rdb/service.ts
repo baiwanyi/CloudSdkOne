@@ -6,9 +6,8 @@
  * 关键约束：本地 SDK 类型未声明 rdb().rpc()，本门面经运行时守卫后返回官方查询对象；
  * 本门面只做实例取得与类型收窄，返回官方 { data, error } 契约；权限由 RLS 与调用身份裁决。
  */
+import type { CloudBaseApp, SdkApp } from '../../core'
 import { CloudBaseSdkError, isFunction, isRecord } from '../../core'
-import type { CloudBaseApp } from '../../core'
-import type { SdkApp } from '../../core'
 
 /** 官方 rdb 客户端（app.rdb() 返回值） */
 export type RdbClient = ReturnType<SdkApp['rdb']>

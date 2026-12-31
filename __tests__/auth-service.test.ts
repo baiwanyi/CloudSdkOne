@@ -5,9 +5,9 @@
  * V3 门面先用独有方法守卫确认客户端形态，避免把 GoTrue 实例误当 V3 使用。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { AuthService, CloudbaseAuthService } from '../modules/auth'
-import { CloudBaseSdkError } from '../core'
 import type { CloudBaseApp } from '../core'
+import { CloudBaseSdkError } from '../core'
+import { AuthService, CloudbaseAuthService } from '../modules/auth'
 
 vi.mock('@cloudbase/js-sdk', () => ({
     default: {

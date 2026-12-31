@@ -6,7 +6,6 @@
  * 封装官方 Bot 全部 20 个方法（文档 10 个 + 文档外 10 个），文档外方法返回官方 Object 或流；
  * 图像生成限 Node.js；服务端运行环境的判断由消费端负责。
  */
-import type { HunyuanARGenerateImageInput, HunyuanARGenerateImageOutput, ReqOptions } from '@cloudbase/js-sdk/ai'
 import type { CloudBaseApp } from '../../core'
 import type {
     AIInstance,
@@ -45,6 +44,7 @@ import type {
     FeedbackResult,
     ImageModelInstance,
 } from './types'
+import type { HunyuanARGenerateImageInput, HunyuanARGenerateImageOutput, ReqOptions } from '@cloudbase/js-sdk/ai'
 
 export type {
     AIInstance,

@@ -5,8 +5,8 @@
  * 越权路径必须在调用官方方法前被拒绝；同一客户端实例缓存后 throwOnError/setHeader 持续生效。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { BucketStorageService } from '../modules/storage/bucket-service'
 import { CloudBaseSdkError } from '../core'
+import { BucketStorageService } from '../modules/storage/bucket-service'
 
 vi.mock('@cloudbase/js-sdk', () => ({
     default: {

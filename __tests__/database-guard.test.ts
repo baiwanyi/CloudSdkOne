@@ -4,11 +4,11 @@
  * 关键约束：危险操作符（含 $accumulator/$merge/$out）必须被拒；_openid 全层禁止、_id 仅 add 顶层允许。
  */
 import { describe, expect, it, vi } from 'vitest'
+import { CloudBaseSdkError } from '../core'
 import {
     sanitizeLimit, sanitizeSkip, validateAggregateStructure, validateCollectionName,
     validateDocId, validateFilter, validateOrderBy, validateProjection, validateWriteData,
 } from '../modules/database/guard'
-import { CloudBaseSdkError } from '../core'
 
 vi.mock('@cloudbase/js-sdk', () => ({
     default: {

@@ -5,8 +5,8 @@
  * 不支持或非法响应须抛出 CloudBaseSdkError，而非透出非 Error 值。
  */
 import { describe, expect, it, vi } from 'vitest'
-import { RdbService } from '../modules/rdb/service'
 import { CloudBaseSdkError } from '../core'
+import { RdbService } from '../modules/rdb/service'
 
 vi.mock('@cloudbase/js-sdk', () => ({
     default: {

@@ -6,8 +6,8 @@
  * 关联列（如 categories.name）经上下文提供的 resolveEmbed 编译为 EXISTS 子查询；in 列表拒绝空集。
  */
 
-import { escapeIdentifier } from '../sql'
 import type { PgFilterSpec, PgSimpleFilterOperator } from './types'
+import { escapeIdentifier } from '../sql'
 
 /** 嵌入关联的 EXISTS 子查询解析结果 */
 export interface PgEmbedMatch {
@@ -198,16 +198,16 @@ function parseOrCondition(part: string): { column: string; operator: string; neg
     if (firstDot <= 0) throw new Error(`非法的 or 条件：${part}`)
     const columnName = part.slice(0, firstDot).trim()
     let rest = part.slice(firstDot + 1)
-    let negated = false
+    let isNegated = false
     if (rest.startsWith('not.')) {
-        negated = true
+        isNegated = true
         rest = rest.slice(4)
     }
     const secondDot = rest.indexOf('.')
     if (secondDot <= 0) throw new Error(`非法的 or 条件：${part}`)
     const operator = rest.slice(0, secondDot).trim()
     const value = rest.slice(secondDot + 1)
-    return { column: columnName, operator, negated, value }
+    return { column: columnName, operator, negated: isNegated, value }
 }
 
 /** 编译 or：逗号分隔的 列.操作符.值 表达式，用 OR 连接 */

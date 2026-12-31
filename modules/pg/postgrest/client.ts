@@ -8,9 +8,8 @@
 
 import { PgPostgrestBuilder } from './builder'
 import { createRelationLoader } from './select'
+import type { PgPostgrestRelationMap, PgRelationLoader } from './select'
 import type { PgPostgrestExecutor, PgPostgrestQuery, PgSelectOptions, PgMutationOptions, PgUpsertOptions, PgRpcOptions } from './types'
-import type { PgPostgrestRelationMap } from './select'
-import type { PgRelationLoader } from './select'
 
 /** 表级构建器门面：对齐官方文档 db.from(table) 后的 CRUD 方法 */
 export interface PgPostgrestTable {

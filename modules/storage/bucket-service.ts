@@ -6,13 +6,13 @@
  * listPaths/cleanupOrphans 的扫描前缀同样受归属校验；同一 Bucket 的官方客户端实例被缓存，
  * 使 throwOnError/setHeader 配置对后续调用持续生效；列举按游标分页并限制总量，签名有效期不做额外硬性钳制。
  */
-import { CloudBaseSdkError } from '../../core'
 import { assertObjectPath, assertPathInPrefix, normalizePrefix } from './path'
 import type { CloudBaseApp } from '../../core'
 import type {
     BucketFileApi, BucketFileBody, DownloadOptions, DestinationOptions,
     FetchParameters, FileOptions, PublicUrlOptions, SignedUrlOptions,
 } from './types'
+import { CloudBaseSdkError } from '../../core'
 
 /** 默认单次列举条数上限 */
 const DEFAULT_LIST_MAX_OBJECTS = 1_000

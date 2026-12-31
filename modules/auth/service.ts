@@ -5,9 +5,9 @@
  * 关键约束：本门面只做透传与类型收窄，不改变官方错误契约；mfa 由独立子门面暴露；
  * createTicket 为 Node 端能力，客户端未提供该方法时抛出明确错误。
  */
-import { CloudBaseSdkError } from '../../core'
 import type { CloudBaseApp, SdkAuth } from '../../core'
 import type { CreateTicketOptions } from '../../types'
+import { CloudBaseSdkError } from '../../core'
 
 /** 认证客户端实例类型（GoTrue） */
 export type AuthClientInstance = SdkAuth

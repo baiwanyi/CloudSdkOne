@@ -5,8 +5,8 @@
  * 关键约束：访问命中要刷新到 Map 末尾；淘汰回调在删除条目后执行，避免回调重入时读到待淘汰实例；
  * 指纹覆盖全部凭证字段但只输出摘要，不泄露原文。
  */
-import type { CloudBaseConfig } from '../types'
 import { CloudBaseSdkError } from './errors'
+import type { CloudBaseConfig } from '../types'
 
 /** 实例缓存契约 */
 export interface InstanceCache<T> {

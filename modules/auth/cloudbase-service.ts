@@ -4,9 +4,9 @@
  * 关键约束：先用类型守卫确认实例为 v3 Auth，避免把 GoTrue 客户端误当 v3 使用；
  * OTP 校验与改密按官方回调闭包约定，不在门面内缓存验证码或消息 ID。
  */
+import type { CloudBaseApp } from '../../core'
 import type { Auth } from '@cloudbase/js-sdk/auth'
 import { CloudBaseSdkError, isRecord } from '../../core'
-import type { CloudBaseApp } from '../../core'
 
 /** 官方 v3 Auth 客户端类型 */
 export type CloudbaseAuthClient = Auth

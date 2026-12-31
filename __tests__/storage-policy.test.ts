@@ -4,9 +4,9 @@
  * 关键约束：非法路径必须在调用官方上传接口前被拒绝；未显式提供上限时不施加全局有效期上限。
  */
 import { describe, expect, it, vi } from 'vitest'
+import type { UploadPolicyOptions } from '../types'
 import { validatePresignExpiry, validateUploadPolicy } from '../adapters/storage'
 import { CloudBaseSdkError } from '../core'
-import type { UploadPolicyOptions } from '../types'
 
 vi.mock('@cloudbase/js-sdk', () => ({
     default: {

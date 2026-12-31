@@ -5,7 +5,6 @@
  * 销毁实例时联动登出与实时频道清理，避免连接泄漏。
  */
 import cloudbase from '@cloudbase/js-sdk'
-import { normalizeFunctionResponse, sanitizeFunctionOptions } from '../adapters/functions'
 import { CloudBaseSdkError } from './errors'
 import { isRecord } from './guards'
 import { buildInitOptions } from './init-options'
@@ -13,6 +12,7 @@ import { createInstanceCache, type InstanceCache } from './instance-cache'
 import { clearAllMemoryStorage, createPersistentStorage } from './memory-storage'
 import { toSdkContext } from './wechat-context'
 import type { CloudBaseConfig, DatabaseConfig, ICallFunctionResponse, ISendTemplateNotificationResult, ITemplateNotifyReq, ParseContextResult, Result } from '../types'
+import { normalizeFunctionResponse, sanitizeFunctionOptions } from '../adapters/functions'
 
 /** getConfig 允许透出的 auth 字段白名单：扩展字段可能含令牌或自定义头，一律过滤 */
 const SAFE_AUTH_KEYS = new Set([

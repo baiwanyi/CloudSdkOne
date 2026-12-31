@@ -5,9 +5,9 @@
  * 关键约束：注入防护断言非法标识符被拒绝，single/maybeSingle 断言行数校验，head/count 断言计数分支。
  */
 import { describe, expect, it } from 'vitest'
-import { PgPostgrest } from '../modules/pg/postgrest'
 import type { PgPostgrestExecutor } from '../modules/pg/postgrest'
 import type { PgQueryResult, PgRow } from '../modules/pg/types'
+import { PgPostgrest } from '../modules/pg/postgrest'
 
 interface RecordedQuery {
     text: string

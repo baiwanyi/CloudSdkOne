@@ -6,10 +6,10 @@
  * 引用表排序与 limit/range 修饰符作用在嵌入子查询内；!inner 通过 EXISTS 约束父表行。
  */
 
-import { PgSdkError } from '../errors'
-import { escapeIdentifier } from '../sql'
 import type { PgFilterContextImpl } from './filters'
 import type { PgPostgrestExecutor } from './types'
+import { PgSdkError } from '../errors'
+import { escapeIdentifier } from '../sql'
 
 /** 嵌入查询最大深度：防止深层相关子查询导致 SQL 体积与执行计划失控 */
 const MAX_EMBED_DEPTH = 10
@@ -108,13 +108,13 @@ function parseEmbedHead(raw: string): { table: string; inner: boolean; fkey?: st
     const segments = raw.split('!').map((item) => item.trim()).filter((item) => item.length > 0)
     const table = segments[0] ?? ''
     if (table.length === 0) throw new Error('嵌入查询缺少表名')
-    let inner = false
+    let isInner = false
     let fkey: string | undefined
     for (const segment of segments.slice(1)) {
-        if (segment === 'inner') inner = true
+        if (segment === 'inner') isInner = true
         else fkey = segment
     }
-    return { table, inner, ...(fkey === undefined ? {} : { fkey }) }
+    return { table, inner: isInner, ...(fkey === undefined ? {} : { fkey }) }
 }
 
 /** 解析单个 select 项 */
@@ -130,11 +130,11 @@ function parseSelectItem(raw: string, depth: number): PgSelectNode {
     if (depth >= MAX_EMBED_DEPTH) throw new Error(`嵌入查询深度超过上限 ${String(MAX_EMBED_DEPTH)}`)
     const head = raw.slice(0, open).trim()
     const body = raw.slice(open + 1, -1).trim()
-    const { table, inner, fkey } = parseEmbedHead(head)
+    const { table, inner: isInner, fkey } = parseEmbedHead(head)
     const { name, alias } = splitAlias(table)
-    const countOnly = body === 'count'
-    const children = countOnly ? [] : parseSelect(body, depth + 1)
-    return { kind: 'embed', table: name, ...(alias === undefined ? {} : { alias }), inner, ...(fkey === undefined ? {} : { fkey }), countOnly, children }
+    const isCountOnly = body === 'count'
+    const children = isCountOnly ? [] : parseSelect(body, depth + 1)
+    return { kind: 'embed', table: name, ...(alias === undefined ? {} : { alias }), inner: isInner, ...(fkey === undefined ? {} : { fkey }), countOnly: isCountOnly, children }
 }
 
 /**
